@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`order_by` parameter** on `CRUDBlueprint.__init__()`: sets the order of INDEX rows
+  (anything `Select.order_by` accepts). The primary key is always appended as a tiebreaker.
+
+### Changed
+
+- **`BaseModel.created_at` is now indexed** (`ix_<table>_created_at`), since INDEX routes
+  order by it. Downstream projects need a migration for every `BaseModel` table (Alembic
+  autogenerate detects it). On large PostgreSQL tables, build the index with
+  `CREATE INDEX CONCURRENTLY`: a plain `CREATE INDEX` blocks writes while it runs.
+
+### Fixed
+
+- CRUD INDEX routes now order rows by `created_at`, then primary key (#48). They previously
+  paginated with `LIMIT`/`OFFSET` and no `ORDER BY`, so a row could appear on two pages and
+  another on none.
+- Models that redefine a table with `extend_existing` (custom user models) no longer keep
+  the `index=True` index of each replaced column, which made `create_all` fail with
+  `index ... already exists`.
+
 ## [0.17.0] - 2026-11-21
 
 ### Security

@@ -77,7 +77,11 @@ class BaseModelMeta(DeclarativeMeta):
             bases: Tuple of base classes
             attrs: Dictionary of class attributes
         """
-        pass
+        # A model redefining a table (extend_existing) replaces its columns, but SQLAlchemy
+        # keeps the index=True index of each replaced column: create_all would emit it twice.
+        table = cls.__dict__.get("__table__")
+        if table is not None:
+            table.indexes -= {ix for ix in table.indexes if not all(map(table.c.contains_column, ix.columns))}
 
 
 class BaseModel(db.Model, metaclass=BaseModelMeta):
@@ -130,6 +134,7 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
         nullable=False,
         default=dt.datetime.now,
         server_default=sa.func.now(),
+        index=True,  # CRUD INDEX routes order by created_at
         sort_order=10,
     )
     updated_at: Mapped[dt.datetime] = mapped_column(

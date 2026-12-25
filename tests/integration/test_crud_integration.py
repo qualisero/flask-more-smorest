@@ -5,9 +5,10 @@ using up-to-date features from flask-smorest, SQLAlchemy, and marshmallow_sqlalc
 """
 
 import contextlib
+import datetime as dt
 import json
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -347,6 +348,7 @@ class TestIndexPagination:
         product_model: type[BaseModel],
         *,
         default_page_size: int | None,
+        order_by: Sequence[Any] | None = None,
     ) -> tuple["FlaskClient", str]:
         rand_str = uuid.uuid4().hex
         url_prefix = f"/api/paged_{rand_str}/"
@@ -357,12 +359,15 @@ class TestIndexPagination:
             schema=product_model.Schema,
             url_prefix=url_prefix,
             default_page_size=default_page_size,
+            order_by=order_by,
         )
         api.register_blueprint(blueprint)
 
+        # Inserted newest first: created_at order is the reverse of insertion order.
+        start = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
         with app.app_context(), product_model.bypass_perms():
-            for i in range(25):
-                product_model(name=f"Product {i:02d}", price=1.0 + i).save()
+            for i in reversed(range(25)):
+                product_model(name=f"Product {i:02d}", price=1.0 + i, created_at=start + dt.timedelta(minutes=i)).save()
 
         return app.test_client(), url_prefix
 
@@ -377,6 +382,19 @@ class TestIndexPagination:
 
             second_page = client.get(f"{url}?page=2&page_size=5")
             assert [p["name"] for p in second_page.get_json()] == [f"Product {i:02d}" for i in range(5, 10)]
+
+    def test_index_order_by_overrides_default_order(self, app: Flask, api: Api, product_model: type[BaseModel]) -> None:
+        client, url = self._client(
+            app,
+            api,
+            product_model,
+            default_page_size=5,
+            order_by=[product_model.price.desc()],
+        )
+
+        with app.app_context(), product_model.bypass_perms():
+            second_page = client.get(f"{url}?page=2&page_size=5")
+            assert [p["name"] for p in second_page.get_json()] == [f"Product {i:02d}" for i in range(19, 14, -1)]
 
     def test_index_without_pagination_returns_every_row(
         self, app: Flask, api: Api, product_model: type[BaseModel]
