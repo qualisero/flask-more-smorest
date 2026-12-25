@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+import sqlalchemy as sa
 from flask import Flask
 
 from flask_more_smorest import BaseModel, db, init_db
@@ -266,6 +267,18 @@ class TestDatabaseInitialization:
         from flask_sqlalchemy import SQLAlchemy
 
         assert isinstance(db, SQLAlchemy)
+
+    def test_functional_index_on_tableless_column_is_kept(self, app: Flask) -> None:
+        """The stale-index cleanup of BaseModelMeta must not drop an index over sa.column()."""
+
+        class Labelled(BaseModel):
+            label = db.Column(db.String(50))
+            __table_args__ = (sa.Index("ix_labelled_lower_label", sa.func.lower(sa.column("label"))),)
+
+        assert {ix.name for ix in Labelled.__table__.indexes} == {
+            "ix_labelled_created_at",
+            "ix_labelled_lower_label",
+        }
 
     def test_multiple_models_can_be_created(self, app: Flask) -> None:
         """Test creating multiple model classes."""

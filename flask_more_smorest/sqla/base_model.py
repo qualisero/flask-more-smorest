@@ -81,7 +81,13 @@ class BaseModelMeta(DeclarativeMeta):
         # keeps the index=True index of each replaced column: create_all would emit it twice.
         table = cls.__dict__.get("__table__")
         if table is not None:
-            table.indexes -= {ix for ix in table.indexes if not all(map(table.c.contains_column, ix.columns))}
+            # Only columns this table once held count: a functional index may reference a
+            # tableless sa.column(), which is never in table.c.
+            table.indexes -= {
+                ix
+                for ix in table.indexes
+                if any(c.table is table and not table.c.contains_column(c) for c in ix.columns)
+            }
 
 
 class BaseModel(db.Model, metaclass=BaseModelMeta):
