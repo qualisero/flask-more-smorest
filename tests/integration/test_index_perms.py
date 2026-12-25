@@ -11,6 +11,7 @@ Covers:
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import json
 import sys
 import types
@@ -360,8 +361,13 @@ class TestFallbackPath:
     """Tag blueprint has no _readable_filter; index falls back to Python can_read() per row."""
 
     def _create_tags(self, db_session: scoped_session[Session]) -> list[str]:
+        # Inserted newest first: created_at order is the reverse of insertion order.
+        start = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
         with TagModel.bypass_perms():
-            tags = [TagModel(label=lbl) for lbl in ("hidden0", "tag1", "hidden2", "tag3")]
+            tags = [
+                TagModel(label=lbl, created_at=start - dt.timedelta(minutes=i))
+                for i, lbl in enumerate(("hidden0", "tag1", "hidden2", "tag3"))
+            ]
             for t in tags:
                 db_session.add(t)
             db_session.commit()
@@ -406,7 +412,7 @@ class TestFallbackPath:
         assert resp.status_code == 200
         data = resp.get_json()
         assert len(data) == 1
-        assert data[0]["id"] == tag_ids[3]  # second readable row: "tag3" (index 3)
+        assert data[0]["id"] == tag_ids[1]  # second readable row by created_at: "tag1" (index 1)
 
     def test_admin_bypasses_per_row_check(
         self,

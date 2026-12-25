@@ -177,6 +177,9 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
         skip_methods: List of CRUDMethod to explicitly disable.
             Applied after methods resolution. Useful when using dict-style
             methods to disable specific defaults.
+        order_by: Order of the INDEX rows, as accepted by ``Select.order_by``
+            (e.g. ``[Product.name]``). Defaults to ``created_at``. The primary
+            key is always appended, so that pages never overlap.
 
     Examples:
 
@@ -252,6 +255,7 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
         methods: list[CRUDMethod] | MethodConfigMapping = list(CRUDMethod),
         skip_methods: list[CRUDMethod] | None = None,
         default_page_size: int | None = 20,
+        order_by: Sequence[Any] | None = None,
         db_session: Session | scoped_session[Session] | None = None,
         static_folder: str | None = None,
         static_url_path: str | None = None,
@@ -271,6 +275,7 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
             self._db_session = db_session
 
         self._default_page_size = default_page_size
+        self._order_by = order_by
 
         self._config = self._build_config(
             name=name,
@@ -593,6 +598,8 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
                     index_schema_candidate, config=config, method=CRUDMethod.INDEX
                 )
                 query_filter_schema = generate_filter_schema(base_schema=index_schema_class)
+                # The primary key makes the order total: without it, LIMIT/OFFSET pages can overlap.
+                index_order = (*(self._order_by or (model_cls.created_at,)), *sa.inspect(model_cls).primary_key)
 
                 def index_get(
                     _self: MethodView,  # NOTE: using _self to avoid collision with outer self
@@ -626,13 +633,16 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
                             else:
                                 per_row_check = True
 
+                    # base_query stays unordered for the count below.
+                    ordered_query = base_query.order_by(*index_order)
+
                     if per_row_check:
                         # No SQL criterion: filter in Python before paginating so item_count and
                         # page boundaries stay exact. Loads the whole filtered set; models with
                         # large tables should implement _readable_filter.
                         rows = [
                             r
-                            for r in self._db_session.execute(base_query).scalars()
+                            for r in self._db_session.execute(ordered_query).scalars()
                             if r.can_read(user)  # pyright: ignore[reportAttributeAccessIssue, reportPossiblyUnboundVariable]
                         ]
                         if pagination_parameters is not None:
@@ -648,11 +658,11 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
                         pagination_parameters.item_count = total_items  # pyright: ignore[reportAttributeAccessIssue]
 
                         if pagination_parameters.page_size > 0:
-                            base_query = base_query.limit(pagination_parameters.page_size).offset(
+                            ordered_query = ordered_query.limit(pagination_parameters.page_size).offset(
                                 pagination_parameters.page_size * (pagination_parameters.page - 1)
                             )
 
-                    return self._db_session.execute(base_query).scalars().all()
+                    return self._db_session.execute(ordered_query).scalars().all()
 
                 # Warn at registration time if this model falls back to per-row checks.
                 from ..perms.base_perms_model import BasePermsModel

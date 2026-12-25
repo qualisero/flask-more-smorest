@@ -225,7 +225,7 @@ INDEX endpoints support automatic pagination:
 
 .. code-block:: bash
 
-   # Default page 1, page_size from config (typically 25)
+   # Default page 1, page_size from default_page_size (20 unless set)
    GET /api/users/
 
    # Specific page
@@ -250,6 +250,19 @@ Response includes pagination metadata:
            "total_pages": 5
        }
    }
+
+Rows are ordered by ``created_at``, then by primary key, so pages never overlap.
+Pass ``order_by`` to change the order; the primary key is still appended as a tiebreaker:
+
+.. code-block:: python
+
+   products = CRUDBlueprint(
+       "products",
+       __name__,
+       model=Product,
+       schema=Product.Schema,
+       order_by=[Product.name],
+   )
 
 Custom Schemas
 --------------
