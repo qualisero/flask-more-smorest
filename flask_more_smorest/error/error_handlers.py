@@ -8,11 +8,11 @@ import contextlib
 import logging
 from typing import TYPE_CHECKING
 
-from flask import make_response
-from sqlalchemy.exc import DatabaseError, IntegrityError
+from flask import make_response, request
+from sqlalchemy.exc import DatabaseError, DataError, IntegrityError
 from werkzeug.exceptions import HTTPException
 
-from .exceptions import ApiException, DBError, ForbiddenError
+from .exceptions import ApiException, DBError, ForbiddenError, UnprocessableEntity
 from .exceptions import InternalServerError as ApiInternalServerError
 from .exceptions import _is_debug_mode as _is_debug_mode  # pyright: ignore[reportPrivateUsage]
 from .integrity import GENERIC_DB_ERROR_MESSAGE, parse_integrity_error, to_api_exception
@@ -145,6 +145,27 @@ def handle_integrity_error(e: DatabaseError) -> "Response":
     return to_api_exception(e).make_error_response()
 
 
+def handle_data_error(e: DataError) -> "Response":
+    """Handle a value the database cannot store (out of range, too long).
+
+    Rolls back the session and answers 422 with a fixed message.
+
+    Args:
+        e: The data error to handle
+
+    Returns:
+        Flask Response with error details
+    """
+    _rollback_session()
+
+    # str(e) embeds SQL and values, so DEBUG only. MySQL drivers use one class for
+    # every data error: only the error number tells them apart.
+    code = next((arg for arg in getattr(e.orig, "args", ())[:1] if isinstance(arg, int)), None)
+    logger.warning("Data error (%s, code=%s) in %s", type(e.orig).__name__, code, request.endpoint)
+    logger.debug("Data error detail: %s", e)
+    return UnprocessableEntity(fields={}, message="A value is out of range or too long").make_error_response()
+
+
 def handle_db_exception(e: DatabaseError) -> "Response":
     """Handle database exceptions.
 
@@ -206,6 +227,7 @@ class RequestHandlers:
         # Flask resolves handlers over type(e).__mro__, so the more specific
         # IntegrityError handler wins and DatabaseError catches everything else.
         app.register_error_handler(IntegrityError, handle_integrity_error)
+        app.register_error_handler(DataError, handle_data_error)
         app.register_error_handler(DatabaseError, handle_db_exception)
         app.errorhandler(403)(unauthorized_handler)
         # TODO: debug 500 handlers
