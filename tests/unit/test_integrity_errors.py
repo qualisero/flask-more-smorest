@@ -23,7 +23,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from flask_more_smorest import db
 from flask_more_smorest.error.error_handlers import RequestHandlers
 from flask_more_smorest.error.exceptions import DBError, IntegrityConflict, ResourceInUse
-from flask_more_smorest.error.integrity import parse_integrity_error, to_api_exception
+from flask_more_smorest.error.integrity import Violation, parse_integrity_error, to_api_exception
 
 # ---------------------------------------------------------------------------
 # Test helpers
@@ -381,6 +381,12 @@ class TestParseIntegrityErrorMySQL:
         assert v.table == table
         assert v.columns == columns
         assert v.target_table is None
+
+    @pytest.mark.parametrize("key", ["email", "PRIMARY"])
+    def test_unique_without_table(self, key: str) -> None:
+        """MariaDB reports the key alone (captured from MariaDB 11.8): it is not a table."""
+        v = parse_integrity_error(make_mysql_exc(1062, f"Duplicate entry 'a@b.c' for key '{key}'"))
+        assert v == Violation(kind="unique", columns=(), table=None, target_table=None)
 
     def test_not_null(self) -> None:
         v = parse_integrity_error(make_mysql_exc(1048, "Column 'name' cannot be null"))

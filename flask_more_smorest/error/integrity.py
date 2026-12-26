@@ -106,7 +106,8 @@ _DML_RE = re.compile(
 
 # MySQL messages. The key name ends the message, so a quote or "for key" inside
 # the duplicated value (which comes first) cannot be mistaken for it.
-_MYSQL_KEY_RE = re.compile(r"for key '(?P<key>[^']+)'$")
+# The key is reported as 'table.key_name'; MariaDB and MySQL before 8.0.19 omit the table.
+_MYSQL_KEY_RE = re.compile(r"for key '(?:(?P<table>[^'.]+)\.)?(?P<key>[^']+)'$")
 _MYSQL_NULL_RE = re.compile(r"Column '(?P<column>[^']+)' cannot be null")
 # e.g. 'fails (`db`.`child`, CONSTRAINT `fk` FOREIGN KEY (`pid`) REFERENCES `parent` (`id`))'
 _MYSQL_FK_RE = re.compile(
@@ -247,10 +248,9 @@ def _parse_mysql(code: int, message: str) -> Violation | None:
     """Parse a MySQL error code and message into a Violation (never values)."""
     if code == 1062:  # duplicate entry
         m = _MYSQL_KEY_RE.search(message)
-        # The key is reported as 'table.key_name'.
-        table, _, key = m.group("key").partition(".") if m else ("", "", "")
-        columns = _mysql_key_columns(table, key) if table else ()
-        return Violation(kind="unique", columns=columns, table=table or None, target_table=None)
+        table = m.group("table") if m else None
+        columns = _mysql_key_columns(table, m.group("key")) if m and table else ()
+        return Violation(kind="unique", columns=columns, table=table, target_table=None)
 
     if code == 1048:  # column cannot be null
         m = _MYSQL_NULL_RE.search(message)
