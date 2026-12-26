@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-26
+
 ### Fixed
 
 - MySQL 8.0 foreign-key errors 1216 and 1217 give a 422 and a 409 instead of a 500. The server
