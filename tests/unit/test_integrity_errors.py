@@ -13,6 +13,7 @@ response body; assertions confirm this.
 """
 
 import types
+from typing import Literal
 
 import pytest
 import sqlalchemy as sa
@@ -416,6 +417,20 @@ class TestParseIntegrityErrorMySQL:
         assert v.columns == ("id",)
         assert v.table == "cap_child"
         assert v.target_table == "cap_child"
+
+    @pytest.mark.parametrize(
+        ("code", "message", "kind"),
+        [
+            (1216, "Cannot add or update a child row: a foreign key constraint fails", "fk_missing"),
+            (1217, "Cannot delete or update a parent row: a foreign key constraint fails", "restrict"),
+            (1452, "Cannot add or update a child row: a foreign key constraint fails", "fk_missing"),
+            (1451, "Cannot delete or update a parent row: a foreign key constraint fails", "restrict"),
+        ],
+    )
+    def test_fk_without_detail(self, code: int, message: str, kind: Literal["fk_missing", "restrict"]) -> None:
+        """A user without privileges on the other table gets no detail (captured from MySQL 8.0 and 8.4)."""
+        v = parse_integrity_error(make_mysql_exc(code, message))
+        assert v == Violation(kind=kind, columns=(), table=None, target_table=None)
 
     def test_unknown_code_returns_none(self) -> None:
         exc = make_mysql_exc(1364, "Field 'name' doesn't have a default value")

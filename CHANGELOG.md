@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- MySQL 8.0 foreign-key errors 1216 and 1217 give a 422 and a 409 instead of a 500. The server
+  raises them, without detail, when the database user has no privileges on the other table.
+- `UTCDateTime` is listed in the API reference.
+
 ## [0.19.0] - 2026-12-26
 
 ### Added

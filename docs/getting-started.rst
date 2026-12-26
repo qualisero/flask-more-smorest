@@ -89,7 +89,7 @@ Use ``BaseModel`` to create models with automatic features:
 ``BaseModel`` automatically provides:
 
 - UUID primary key (``id``)
-- Timestamps (``created_at``, ``updated_at``)
+- Timestamps (``created_at``, ``updated_at``), aware UTC values on every database
 - CRUD helper methods (``save()``, ``update()``, ``delete()``, ``get_by()``, ``get_by_or_404()``)
 - **Auto-generated Marshmallow schema** (``Critter.Schema``) - no need to define custom schemas
 
