@@ -20,6 +20,9 @@ SQLAlchemy Base Models
    flask_more_smorest.sqla.base_model
    flask_more_smorest.sqla.database
 
+.. autoclass:: flask_more_smorest.UTCDateTime
+   :no-members:
+
 Permissions System
 ------------------
 

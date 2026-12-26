@@ -257,8 +257,9 @@ def _parse_mysql(code: int, message: str) -> Violation | None:
         cols = (m.group("column"),) if m else ()
         return Violation(kind="not_null", columns=cols, table=None, target_table=None)
 
-    if code in (1451, 1452):  # parent row referenced / parent row missing
-        kind: Literal["restrict", "fk_missing"] = "restrict" if code == 1451 else "fk_missing"
+    # MySQL 8.0 raises 1216 and 1217, without detail, when the user has no privileges on the other table.
+    if code in (1216, 1217, 1451, 1452):  # parent row missing / parent row referenced
+        kind: Literal["restrict", "fk_missing"] = "restrict" if code in (1217, 1451) else "fk_missing"
         m = _MYSQL_FK_RE.search(message)
         if m is None:
             return Violation(kind=kind, columns=(), table=None, target_table=None)
