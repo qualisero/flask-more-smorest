@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-26
+
 ### Added
 
 - **`UTCDateTime`** column type: `DateTime(timezone=True)` that reads and writes aware UTC values.
