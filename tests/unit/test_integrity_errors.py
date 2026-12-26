@@ -432,6 +432,12 @@ class TestParseIntegrityErrorMySQL:
         v = parse_integrity_error(make_mysql_exc(code, message))
         assert v == Violation(kind=kind, columns=(), table=None, target_table=None)
 
+    def test_check(self) -> None:
+        """Captured from MySQL 9.7, which raises it as OperationalError."""
+        orig = Exception(3819, "Check constraint 'qty_not_negative' is violated.")
+        v = parse_integrity_error(OperationalError("INSERT", {}, orig))
+        assert v == Violation(kind="check", columns=(), table=None, target_table=None)
+
     def test_unknown_code_returns_none(self) -> None:
         exc = make_mysql_exc(1364, "Field 'name' doesn't have a default value")
         assert parse_integrity_error(exc) is None
@@ -619,6 +625,14 @@ class TestSanitisedHandlersOutsideDebug:
                 Exception("boom [SQL: SELECT secret FROM vault]"),
             )
 
+        @app.route("/mysql-check-error")
+        def mysql_check_error() -> str:
+            raise OperationalError(
+                "INSERT INTO thing (qty) VALUES (-1)",
+                {"qty": -1},
+                Exception(3819, "Check constraint 'qty_not_negative' is violated."),
+            )
+
         @app.route("/integrity-error")
         def integrity_error() -> str:
             raise sa.exc.IntegrityError(
@@ -640,6 +654,12 @@ class TestSanitisedHandlersOutsideDebug:
         assert res.get_json()["detail"] == "A database error occurred."
         assert "secret" not in body
         assert "[SQL" not in body
+
+    def test_mysql_check_violation_gives_422(self, prod_client: FlaskClient) -> None:
+        res = prod_client.get("/mysql-check-error")
+        assert res.status_code == 422
+        assert res.get_json()["type"].endswith("integrity_conflict")
+        assert "qty_not_negative" not in res.get_data(as_text=True)
 
     def test_integrity_error_structured_and_sanitised(self, prod_client: FlaskClient) -> None:
         res = prod_client.get("/integrity-error")

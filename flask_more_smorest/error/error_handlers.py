@@ -108,7 +108,7 @@ def _rollback_session() -> None:
         db.session.rollback()
 
 
-def handle_integrity_error(e: IntegrityError) -> "Response":
+def handle_integrity_error(e: DatabaseError) -> "Response":
     """Handle database integrity errors with structured, safe responses.
 
     Rolls back the session, then translates the constraint violation into an
@@ -157,6 +157,10 @@ def handle_db_exception(e: DatabaseError) -> "Response":
     Returns:
         Flask Response with error details
     """
+    # MySQL raises a check violation as OperationalError, not IntegrityError.
+    if parse_integrity_error(e) is not None:
+        return handle_integrity_error(e)
+
     _rollback_session()
 
     # No str(e) in the message: it embeds SQL and bound parameter values. The
