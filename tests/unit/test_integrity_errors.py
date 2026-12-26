@@ -22,7 +22,7 @@ from flask.testing import FlaskClient
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from flask_more_smorest import db
-from flask_more_smorest.error.error_handlers import RequestHandlers
+from flask_more_smorest.error import RequestHandlers
 from flask_more_smorest.error.exceptions import DBError, IntegrityConflict, ResourceInUse
 from flask_more_smorest.error.integrity import Violation, parse_integrity_error, to_api_exception
 
