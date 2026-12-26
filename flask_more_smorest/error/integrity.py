@@ -28,9 +28,8 @@ Three database reporting styles are understood:
   so no driver import is required. A duplicate names the key, not its columns,
   which are looked up in the model's table metadata. MySQL raises a check
   violation as ``OperationalError``, which the database error handler passes on
-  to this module. Servers
-  that report the key without its table (MariaDB, MySQL before 8.0.19) give no
-  field.
+  to this module. Servers that report the key without its table (MariaDB, MySQL
+  before 8.0.19) give no field.
 
 Column *names* are extracted from the database diagnostics; the offending
 *values* (and the statement/parameters) are never forwarded to responses.
