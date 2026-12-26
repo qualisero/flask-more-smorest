@@ -26,8 +26,9 @@ Three database reporting styles are understood:
   information, so it maps to a generic 409).
 * **MySQL** (pymysql/mysqlclient): error code and message in ``exc.orig.args``,
   so no driver import is required. A duplicate names the key, not its columns,
-  which are looked up in the model's table metadata. MySQL raises check
-  violations as ``OperationalError``, so they are not translated here. Servers
+  which are looked up in the model's table metadata. MySQL raises a check
+  violation as ``OperationalError``, which the database error handler passes on
+  to this module. Servers
   that report the key without its table (MariaDB, MySQL before 8.0.19) give no
   field.
 
@@ -45,7 +46,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from sqlalchemy import UniqueConstraint
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DatabaseError
 
 from .exceptions import ApiException, DBError, IntegrityConflict, ResourceInUse
 
@@ -269,6 +270,9 @@ def _parse_mysql(code: int, message: str) -> Violation | None:
         target = m.group("table" if kind == "restrict" else "target")
         return Violation(kind=kind, columns=cols, table=m.group("table"), target_table=target)
 
+    if code == 3819:  # check constraint violated; the message names the constraint only
+        return Violation(kind="check", columns=(), table=None, target_table=None)
+
     return None
 
 
@@ -298,9 +302,10 @@ def _humanize_table(table_name: str | None) -> str:
 # ---------------------------------------------------------------------------
 
 
-def parse_integrity_error(exc: IntegrityError) -> Violation | None:
+def parse_integrity_error(exc: DatabaseError) -> Violation | None:
     """Parse a SQLAlchemy IntegrityError into a structured Violation.
 
+    Accepts any DatabaseError, because MySQL raises a check violation as OperationalError.
     Returns None when the error cannot be attributed to a known constraint kind.
     Duck-types on ``exc.orig.diag`` to detect psycopg2/psycopg3 without importing
     either driver.
@@ -378,7 +383,7 @@ def parse_integrity_error(exc: IntegrityError) -> Violation | None:
     return _parse_sqlite(str(orig))
 
 
-def to_api_exception(exc: IntegrityError) -> ApiException:
+def to_api_exception(exc: DatabaseError) -> ApiException:
     """Convert an IntegrityError to an ApiException ready for HTTP response.
 
     Returns:

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A check violation on MySQL (error 3819, raised as `OperationalError`) gives a 422 instead of a 500.
+
 ## [0.19.1] - 2026-12-26
 
 ### Fixed
