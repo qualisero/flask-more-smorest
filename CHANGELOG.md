@@ -7,11 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A value that is out of range or too long for its column gives a 422 instead of a 500.
+
 ## [0.19.3] - 2026-12-26
 
 ### Fixed
 
-- A value that is out of range or too long for its column gives a 422 instead of a 500.
 - `RequestHandlers` can be imported from `flask_more_smorest.error`, as its documentation shows.
 
 ## [0.19.2] - 2026-12-26
