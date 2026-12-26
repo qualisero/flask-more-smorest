@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`UTCDateTime`** column type: `DateTime(timezone=True)` that reads and writes aware UTC values.
+- **MySQL integrity errors** are translated like the PostgreSQL ones (422 for duplicate,
+  null and missing-parent violations, 409 for a restricted delete) instead of a 500. MySQL
+  raises check violations as `OperationalError`, so those stay a 500. Servers that report the
+  key without its table (MariaDB, MySQL before 8.0.19) give no field.
+
+### Changed
+
+- **`created_at`, `updated_at` and `deleted_at` are aware UTC values on every database** (the API
+  prints `+00:00` on MySQL and SQLite too) and their defaults are the current UTC time. Comparing
+  them with a naive `datetime` now raises `TypeError`. No migration is needed: migrations keep
+  showing `sa.DateTime(timezone=True)`. Rows that MySQL or SQLite stored in non-UTC local time
+  are now read as UTC: convert them if your server does not run in UTC. On PostgreSQL, a naive
+  `datetime` written to these columns or used in a filter is now read as UTC instead of the
+  session time zone, and values are returned with `+00:00` instead of the session's offset. On
+  MySQL, rows inserted without the ORM get `created_at` from `now()` in the session time zone:
+  set it to UTC.
+
 ## [0.18.0] - 2026-12-25
 
 ### Added

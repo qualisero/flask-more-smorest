@@ -4,16 +4,22 @@ This module tests the BaseModel, database initialization, and migration utilitie
 """
 
 import contextlib
+import copy
+import pickle
 import uuid
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 import sqlalchemy as sa
+from alembic.autogenerate import compare_metadata, produce_migrations, render_python_code
+from alembic.migration import MigrationContext
 from flask import Flask
+from sqlalchemy.dialects import mysql, postgresql, sqlite
+from sqlalchemy.schema import CreateTable
 
-from flask_more_smorest import BaseModel, db, init_db
+from flask_more_smorest import BaseModel, SoftDeleteMixin, UTCDateTime, db, init_db
 
 if TYPE_CHECKING:
     Product = BaseModel  # pyright: ignore[reportAssignmentType]
@@ -120,6 +126,17 @@ class TestBaseModelIntegration:
             assert isinstance(item.created_at, datetime)
             assert item.updated_at is not None
             assert isinstance(item.updated_at, datetime)
+
+    def test_timestamps_read_back_as_utc(self, app: Flask, test_model: type[BaseModel]) -> None:
+        """Timestamps read from a database without time zones are aware UTC values."""
+        with app.app_context():
+            item = test_model(name="Test Item")
+            item.save()
+            db.session.expire(item)
+
+            assert item.created_at.tzinfo is not None
+            data = cast(dict[str, Any], test_model.Schema().dump(item))
+            assert data["created_at"].endswith("+00:00")
 
     def test_base_model_save_method(self, app: Flask, test_model: type[Product]) -> None:
         """Test the save convenience method."""
@@ -320,3 +337,83 @@ class TestDatabaseInitialization:
 
                 assert item1.id is not None
                 assert item2.id is not None
+
+
+def _pickle_round_trip(value: object) -> object:
+    return pickle.loads(pickle.dumps(value))  # noqa: S301
+
+
+class TestUTCDateTime:
+    """Tests for the UTCDateTime column type."""
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            datetime(2026, 1, 1, 12, tzinfo=timezone(timedelta(hours=2))),
+            datetime(2026, 1, 1, 10),
+        ],
+    )
+    def test_bind_and_result_are_utc(self, value: datetime) -> None:
+        column_type = UTCDateTime()
+        expected = datetime(2026, 1, 1, 10, tzinfo=UTC)
+
+        for bound in (
+            column_type.process_bind_param(value, postgresql.dialect()),
+            column_type.process_result_value(value, sqlite.dialect()),
+        ):
+            assert bound == expected
+            assert bound is not None
+            assert bound.utcoffset() == timedelta(0)
+        # MySQL gets no offset: the server would shift it to the session time zone.
+        assert column_type.process_bind_param(value, mysql.dialect()) == datetime(2026, 1, 1, 10)
+
+    def test_non_datetime_values_pass_through(self) -> None:
+        column_type = UTCDateTime()
+
+        assert column_type.process_bind_param(None, sqlite.dialect()) is None
+        assert column_type.process_result_value(None, sqlite.dialect()) is None
+        assert column_type.process_bind_param(date(2026, 1, 1), sqlite.dialect()) == date(2026, 1, 1)
+
+    def test_compared_values_keep_their_own_type(self) -> None:
+        column = sa.column("t", UTCDateTime())
+
+        assert isinstance((column - timedelta(days=1)).right.type, sa.Interval)
+        assert isinstance((column > datetime(2026, 1, 1)).right.type, UTCDateTime)
+
+    @pytest.mark.parametrize("clone", [copy.deepcopy, _pickle_round_trip])
+    def test_type_can_be_copied_and_pickled(self, clone: Any) -> None:
+        cloned = clone(UTCDateTime())
+
+        assert isinstance(cloned, UTCDateTime)
+        assert repr(cloned) == "DateTime(timezone=True)"
+
+    def test_alembic_sees_plain_datetime(self, app: Flask) -> None:
+        """Existing databases need no migration and new migrations need no extra import."""
+
+        class Removable(SoftDeleteMixin, BaseModel):
+            __module__ = __name__
+
+        metadata = sa.MetaData()
+        table = cast(sa.Table, Removable.__table__).to_metadata(metadata)
+        plain_metadata = sa.MetaData()
+        plain = table.to_metadata(plain_metadata)
+        columns = ("created_at", "updated_at", "deleted_at")
+        for name in columns:
+            plain.c[name].type = sa.DateTime(timezone=True)
+
+        for dialect in (postgresql.dialect(), mysql.dialect(), sqlite.dialect()):
+            assert str(CreateTable(table).compile(dialect=dialect)) == str(CreateTable(plain).compile(dialect=dialect))
+
+        engine = sa.create_engine("sqlite://")
+        with engine.connect() as connection:
+            context = MigrationContext.configure(connection, opts={"compare_type": True})
+            operations = produce_migrations(context, metadata).upgrade_ops
+            assert operations is not None
+            code = render_python_code(operations)
+            plain_metadata.create_all(connection)
+
+            assert compare_metadata(context, metadata) == []
+
+        for name in columns:
+            assert f"sa.Column('{name}', sa.DateTime(timezone=True)" in code
+        assert "UTCDateTime" not in code

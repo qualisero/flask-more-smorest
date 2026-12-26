@@ -4,10 +4,12 @@ This module provides the core SQLAlchemy setup and utilities for
 configuring custom User models and other database-related functionality.
 """
 
+import datetime as dt
 import logging
 import time
 from typing import TYPE_CHECKING, Any
 
+import sqlalchemy as sa
 from flask import current_app, g, has_app_context
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import event
@@ -16,7 +18,7 @@ from sqlalchemy.orm import DeclarativeBase
 
 if TYPE_CHECKING:
     from flask import Flask
-    from sqlalchemy.engine.interfaces import DBAPICursor, ExecutionContext
+    from sqlalchemy.engine.interfaces import DBAPICursor, Dialect, ExecutionContext
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +35,53 @@ class Base(DeclarativeBase):
 
 # Main database instance
 db: SQLAlchemy = SQLAlchemy(model_class=Base)
+
+
+def utcnow() -> dt.datetime:
+    """Return the current time as an aware UTC datetime."""
+    return dt.datetime.now(dt.UTC)
+
+
+def _as_utc(value: dt.datetime) -> dt.datetime:
+    """Convert an aware datetime to UTC; a naive one is taken as UTC."""
+    return value.astimezone(dt.UTC) if value.utcoffset() is not None else value.replace(tzinfo=dt.UTC)
+
+
+class UTCDateTime(sa.TypeDecorator[dt.datetime]):
+    """``DateTime(timezone=True)`` that reads and writes aware UTC values on every database."""
+
+    impl = sa.DateTime(timezone=True)
+    cache_ok = True
+    # Alembic renders a type by its module and repr and adds no import for a custom type: render as sa.DateTime.
+    __module__ = "sqlalchemy.types"
+
+    def __repr__(self) -> str:
+        return repr(self.impl_instance)
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        # pickle looks a class up by __module__, where this one is not.
+        return _restore_utc_datetime, (), self.__dict__
+
+    def coerce_compared_value(self, op: Any, value: Any) -> Any:
+        # A timedelta or date keeps its own type, as with sa.DateTime.
+        coerced = self.impl_instance.coerce_compared_value(op, value)
+        return self if coerced is self.impl_instance else coerced
+
+    def process_bind_param(self, value: Any, dialect: "Dialect") -> Any:
+        # None and plain dates pass through.
+        if not isinstance(value, dt.datetime):
+            return value
+        value = _as_utc(value)
+        # MySQL drivers may send the offset, and the server then shifts to the session time zone.
+        return value.replace(tzinfo=None) if dialect.name in ("mysql", "mariadb") else value
+
+    def process_result_value(self, value: dt.datetime | None, dialect: "Dialect") -> dt.datetime | None:
+        return None if value is None else _as_utc(value)
+
+
+def _restore_utc_datetime() -> UTCDateTime:
+    """Unpickling factory for UTCDateTime."""
+    return UTCDateTime()
 
 
 def init_db(app: "Flask") -> None:

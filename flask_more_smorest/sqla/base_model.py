@@ -22,7 +22,7 @@ from sqlalchemy.orm import (
 from sqlalchemy.orm.state import InstanceState
 
 from ..error.exceptions import NotFoundError
-from .database import db
+from .database import UTCDateTime, db, utcnow
 from .schema import BaseSchema, create_model_schema
 
 type PropertyOrColumn = MapperProperty[Any] | sa.Column[Any]
@@ -136,19 +136,19 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
         sort_order=-10,
     )
     created_at: Mapped[dt.datetime] = mapped_column(
-        sa.DateTime(timezone=True),
+        UTCDateTime(),
         nullable=False,
-        default=dt.datetime.now,
+        default=utcnow,
         server_default=sa.func.now(),
         index=True,  # CRUD INDEX routes order by created_at
         sort_order=10,
     )
     updated_at: Mapped[dt.datetime] = mapped_column(
-        sa.DateTime(timezone=True),
+        UTCDateTime(),
         nullable=False,
-        default=dt.datetime.now,
+        default=utcnow,
         server_default=sa.func.now(),
-        onupdate=dt.datetime.now,
+        onupdate=utcnow,
         sort_order=11,
     )
 
