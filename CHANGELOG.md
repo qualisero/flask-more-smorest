@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `RequestHandlers` can be imported from `flask_more_smorest.error`, as its documentation shows.
+
 ## [0.19.2] - 2026-12-26
 
 ### Fixed

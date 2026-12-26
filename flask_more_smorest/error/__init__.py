@@ -4,6 +4,7 @@ This module provides exception classes and error handlers for the application.
 """
 
 from .error_handlers import (
+    RequestHandlers,
     handle_api_exception,
     handle_db_exception,
     handle_generic_exception,
@@ -35,6 +36,7 @@ __all__ = [
     "IntegrityConflict",
     "InternalServerError",
     "NotFoundError",
+    "RequestHandlers",
     "ResourceInUse",
     "UnauthorizedError",
     "UnprocessableEntity",
