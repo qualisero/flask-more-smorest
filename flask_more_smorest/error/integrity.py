@@ -17,13 +17,19 @@ The mapping encodes *who has to change*:
 * Anything unparseable becomes a sanitised
   :class:`~flask_more_smorest.error.exceptions.DBError` (**500**).
 
-Two database reporting styles are understood:
+Three database reporting styles are understood:
 
 * **PostgreSQL** (psycopg2/psycopg3): structured ``exc.orig.diag`` diagnostics,
   detected by duck-typing so no driver import is required.
 * **SQLite**: message-string parsing, with deterministic degradation where
   SQLite provides no attribution (a foreign-key violation carries no column
   information, so it maps to a generic 409).
+* **MySQL** (pymysql/mysqlclient): error code and message in ``exc.orig.args``,
+  so no driver import is required. A duplicate names the key, not its columns,
+  which are looked up in the model's table metadata. MySQL raises check
+  violations as ``OperationalError``, so they are not translated here. Servers
+  that report the key without its table (MariaDB, MySQL before 8.0.19) give no
+  field.
 
 Column *names* are extracted from the database diagnostics; the offending
 *values* (and the statement/parameters) are never forwarded to responses.
@@ -38,6 +44,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from sqlalchemy import UniqueConstraint
 from sqlalchemy.exc import IntegrityError
 
 from .exceptions import ApiException, DBError, IntegrityConflict, ResourceInUse
@@ -95,6 +102,16 @@ _PG_TABLE_RE = re.compile(r'table "(\w+)"')
 # 'UPDATE public.t SET ...', 'DELETE FROM t ...'.
 _DML_RE = re.compile(
     r'\s*(?P<verb>INSERT|UPDATE|DELETE|MERGE)\b\s*(?:INTO\s+|FROM\s+)?(?P<target>[\w."]+)?', re.IGNORECASE
+)
+
+# MySQL messages. The key name ends the message, so a quote or "for key" inside
+# the duplicated value (which comes first) cannot be mistaken for it.
+_MYSQL_KEY_RE = re.compile(r"for key '(?P<key>[^']+)'$")
+_MYSQL_NULL_RE = re.compile(r"Column '(?P<column>[^']+)' cannot be null")
+# e.g. 'fails (`db`.`child`, CONSTRAINT `fk` FOREIGN KEY (`pid`) REFERENCES `parent` (`id`))'
+_MYSQL_FK_RE = re.compile(
+    r"fails \(`[^`]+`\.`(?P<table>[^`]+)`, CONSTRAINT `[^`]+` "
+    r"FOREIGN KEY \((?P<columns>[^)]+)\) REFERENCES (?:`[^`]+`\.)?`(?P<target>[^`]+)` \((?P<target_columns>[^)]+)\)"
 )
 
 
@@ -191,34 +208,85 @@ def _parse_sqlite(orig_str: str) -> Violation | None:
     return None
 
 
+def _find_mapper(table_name: str) -> Any:
+    """Return the first registered mapper whose table has this name, or None."""
+    # inline: avoids the error <-> sqla import cycle (sqla.base_model imports
+    # error.exceptions), matching the pattern used in error_handlers.py
+    from ..sqla import db
+
+    # db.Model.registry is a SQLAlchemy DeclarativeRegistry; not visible to
+    # pyright through the flask-sqlalchemy stubs, so access via Any.
+    model_base: Any = db.Model
+    return next(
+        (m for m in model_base.registry.mappers if getattr(m.local_table, "name", None) == table_name),
+        None,
+    )
+
+
+def _mysql_key_columns(table_name: str, key: str) -> tuple[str, ...]:
+    """Return the columns of the named key of a table, or () when unknown."""
+    # shortcut: only tables of mapped models are searched, so a plain association
+    # Table yields no columns; search db.metadatas if that is needed.
+    mapper = _find_mapper(table_name)
+    if mapper is None:
+        return ()
+    table = mapper.local_table
+    if key == "PRIMARY":
+        return tuple(col.name for col in table.primary_key.columns)
+    uniques = [c for c in table.constraints if isinstance(c, UniqueConstraint)]
+    match = next((k for k in (*table.indexes, *uniques) if k.name == key), None)
+    if match is None:
+        # MySQL names an unnamed unique constraint after its first column.
+        # With several candidates (suffixed key_2, ...) the set order can't tell which is which.
+        unnamed = [c for c in uniques if not c.name and next(iter(c.columns)).name == key]
+        match = unnamed[0] if len(unnamed) == 1 else None
+    return tuple(col.name for col in match.columns) if match is not None else ()
+
+
+def _parse_mysql(code: int, message: str) -> Violation | None:
+    """Parse a MySQL error code and message into a Violation (never values)."""
+    if code == 1062:  # duplicate entry
+        m = _MYSQL_KEY_RE.search(message)
+        # The key is reported as 'table.key_name'.
+        table, _, key = m.group("key").partition(".") if m else ("", "", "")
+        columns = _mysql_key_columns(table, key) if table else ()
+        return Violation(kind="unique", columns=columns, table=table or None, target_table=None)
+
+    if code == 1048:  # column cannot be null
+        m = _MYSQL_NULL_RE.search(message)
+        cols = (m.group("column"),) if m else ()
+        return Violation(kind="not_null", columns=cols, table=None, target_table=None)
+
+    if code in (1451, 1452):  # parent row referenced / parent row missing
+        kind: Literal["restrict", "fk_missing"] = "restrict" if code == 1451 else "fk_missing"
+        m = _MYSQL_FK_RE.search(message)
+        if m is None:
+            return Violation(kind=kind, columns=(), table=None, target_table=None)
+        # As on PostgreSQL, a restrict names the referenced columns and the child as target.
+        names = m.group("target_columns" if kind == "restrict" else "columns")
+        cols = tuple(col.strip().strip("`") for col in names.split(","))
+        target = m.group("table" if kind == "restrict" else "target")
+        return Violation(kind=kind, columns=cols, table=m.group("table"), target_table=target)
+
+    return None
+
+
 def _humanize_table(table_name: str | None) -> str:
     """Return a human-readable resource name for a DB table name.
 
     Looks up the SQLAlchemy mapper registry; falls back to the raw table name,
     then to 'record'. Always returns a non-empty string.
     """
-    # inline: avoids the error <-> sqla import cycle (sqla.base_model imports
-    # error.exceptions), matching the pattern used in error_handlers.py
-    from ..sqla import db
+    # inline: avoids the error <-> sqla import cycle
     from ..utils import convert_camel_to_snake
 
     if table_name is None:
         return "record"
     try:
-        # db.Model.registry is a SQLAlchemy DeclarativeRegistry; not visible to
-        # pyright through the flask-sqlalchemy stubs, so access via Any.
-        model_base: Any = db.Model
-        mapper_cls = next(
-            (
-                m.class_
-                for m in model_base.registry.mappers
-                if m.local_table is not None and m.local_table.name == table_name
-            ),
-            None,
-        )
-        if mapper_cls is not None:
+        mapper = _find_mapper(table_name)
+        if mapper is not None:
             # CamelCase -> "lower case with spaces"
-            return convert_camel_to_snake(mapper_cls.__name__).replace("_", " ")
+            return convert_camel_to_snake(mapper.class_.__name__).replace("_", " ")
     except Exception as exc:  # pragma: no cover — defensive, registry available in app context
         logger.debug("Could not resolve model for table %r: %s", table_name, exc)
     return table_name
@@ -297,6 +365,13 @@ def parse_integrity_error(exc: IntegrityError) -> Violation | None:
             )
 
         return None
+
+    # -- MySQL path: (code, message) args (pymysql / mysqlclient) ------------
+    match orig.args:
+        case (int(code), str(message)):
+            return _parse_mysql(code, message)
+        case _:
+            pass
 
     # -- SQLite path: message string parsing ---------------------------------
     return _parse_sqlite(str(orig))

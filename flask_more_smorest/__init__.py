@@ -81,6 +81,7 @@ from .perms.perms_blueprint import PermsBlueprintMixin as BlueprintAccessMixin
 # Import database and models
 from .sqla import (
     BaseModel,
+    UTCDateTime,
     create_migration,
     db,
     downgrade_database,
@@ -135,6 +136,7 @@ __all__ = [
     "SoftDeleteMixin",
     # User model mixins
     "TimestampMixin",
+    "UTCDateTime",
     "UserBlueprint",
     "UserOwnershipMixin",
     "__version__",

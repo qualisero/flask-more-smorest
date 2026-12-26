@@ -8,6 +8,8 @@ import sqlalchemy as sa
 from sqlalchemy.ext.declarative import declared_attr
 from sqlalchemy.orm import Mapped, backref, mapped_column, relationship, synonym
 
+from ..sqla.database import UTCDateTime
+
 if TYPE_CHECKING:
     from .models.user import User
 
@@ -268,7 +270,7 @@ class SoftDeleteMixin:
     Property: ``is_deleted`` returns True if deleted_at is not None.
     """
 
-    deleted_at: Mapped[dt.datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    deleted_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
     @property
     def is_deleted(self) -> bool:

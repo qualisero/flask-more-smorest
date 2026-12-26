@@ -2,7 +2,7 @@
 
 Test strategy:
 - Part A: pure-parse tests with synthetic IntegrityError, no real DB.
-  Covers both the psycopg/diag branch and the SQLite message branch.
+  Covers the psycopg/diag, SQLite message and MySQL (code, message) branches.
 - Part B: to_api_exception mapping tests (kind -> HTTP status / exception class).
   These need an app context so that _humanize_table can reach db.Model.registry.
 - Part C: handler-level tests through a real Flask app: wire format of the 422
@@ -55,6 +55,75 @@ def make_sqlite_exc(message: str) -> IntegrityError:
     """Return a synthetic SQLite-style IntegrityError (no .diag attribute)."""
     orig = Exception(message)
     return IntegrityError("SELECT 1", {}, orig)
+
+
+def make_mysql_exc(code: int, message: str) -> IntegrityError:
+    """Return a synthetic pymysql-style IntegrityError (``args == (code, message)``)."""
+    return IntegrityError("SELECT 1", {}, Exception(code, message))
+
+
+@pytest.fixture(scope="module", autouse=True)
+def mysql_models() -> list[type]:
+    """Map models matching the tables the captured MySQL messages come from.
+
+    Mapped here and not at import: other test modules call ``clear_mappers()``.
+    Returned so that they stay alive: SQLAlchemy only holds weak references to them.
+    """
+
+    class CapUser(db.Model):
+        __tablename__ = "cap_user"
+        id = sa.Column(sa.Integer, primary_key=True)
+        email = sa.Column(sa.String(50), unique=True)
+
+    class CapPair(db.Model):
+        __tablename__ = "cap_pair"
+        __table_args__ = (sa.UniqueConstraint("a", "b", name="uq_cap_pair_a_b"),)
+        id = sa.Column(sa.Integer, primary_key=True)
+        a = sa.Column(sa.Integer)
+        b = sa.Column(sa.Integer)
+
+    class CapAnon(db.Model):
+        __tablename__ = "cap2_anon"
+        __table_args__ = (sa.UniqueConstraint("a", "b"),)
+        id = sa.Column(sa.Integer, primary_key=True)
+        a = sa.Column(sa.Integer)
+        b = sa.Column(sa.Integer)
+
+    class CapTwo(db.Model):
+        __tablename__ = "cap3_two"
+        __table_args__ = (sa.UniqueConstraint("a", "b"),)
+        id = sa.Column(sa.Integer, primary_key=True)
+        a = sa.Column(sa.Integer, unique=True)
+        b = sa.Column(sa.Integer)
+
+    class CapDot(db.Model):
+        __tablename__ = "cap3_dot"
+        __table_args__ = (sa.UniqueConstraint("b", name="uq.b"),)
+        id = sa.Column(sa.Integer, primary_key=True)
+        b = sa.Column(sa.Integer)
+
+    class CapLink(db.Model):
+        __tablename__ = "cap_link"
+        a = sa.Column(sa.Integer, primary_key=True)
+        b = sa.Column(sa.Integer, primary_key=True)
+
+    return [CapUser, CapPair, CapAnon, CapTwo, CapDot, CapLink]
+
+
+# Messages captured from MySQL 9.7.
+MYSQL_DUPLICATE_EMAIL = "Duplicate entry 'a@b.c' for key 'cap_user.email'"
+MYSQL_FK_MISSING = (
+    "Cannot add or update a child row: a foreign key constraint fails (`t`.`cap_child`, CONSTRAINT "
+    "`cap_child_ibfk_1` FOREIGN KEY (`parent_id`) REFERENCES `cap_parent` (`id`) ON DELETE RESTRICT)"
+)
+MYSQL_FK_MISSING_COMPOSITE = (
+    "Cannot add or update a child row: a foreign key constraint fails (`t`.`cap2_child`, CONSTRAINT "
+    "`fk_cap2_child_parent` FOREIGN KEY (`x`, `y`) REFERENCES `cap2_parent` (`a`, `b`))"
+)
+MYSQL_RESTRICT = (
+    "Cannot delete or update a parent row: a foreign key constraint fails (`t`.`cap_child`, CONSTRAINT "
+    "`cap_child_ibfk_1` FOREIGN KEY (`parent_id`) REFERENCES `cap_parent` (`id`) ON DELETE RESTRICT)"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -281,6 +350,73 @@ class TestParseIntegrityErrorSQLite:
 
 
 # ---------------------------------------------------------------------------
+# A. parse_integrity_error — MySQL (code, message) branch
+# ---------------------------------------------------------------------------
+
+
+class TestParseIntegrityErrorMySQL:
+    """parse_integrity_error with synthetic pymysql-style exceptions (no app context)."""
+
+    @pytest.mark.parametrize(
+        ("message", "table", "columns"),
+        [
+            (MYSQL_DUPLICATE_EMAIL, "cap_user", ("email",)),
+            ("Duplicate entry '1-2' for key 'cap_pair.uq_cap_pair_a_b'", "cap_pair", ("a", "b")),
+            ("Duplicate entry '1-2' for key 'cap2_anon.a'", "cap2_anon", ("a", "b")),
+            ("Duplicate entry '1-2' for key 'cap_link.PRIMARY'", "cap_link", ("a", "b")),
+            # Two unnamed constraints start with "a": the key is ambiguous.
+            ("Duplicate entry '1-2' for key 'cap3_two.a'", "cap3_two", ()),
+            # A dot in the key name.
+            ("Duplicate entry '1' for key 'cap3_dot.uq.b'", "cap3_dot", ("b",)),
+            # The value itself contains "' for key '".
+            ("Duplicate entry 'x' for key 'y' for key 'cap_user.email'", "cap_user", ("email",)),
+            # No model is mapped to this table: no columns.
+            ("Duplicate entry '1' for key 'cap_parent.PRIMARY'", "cap_parent", ()),
+        ],
+    )
+    def test_unique(self, message: str, table: str, columns: tuple[str, ...]) -> None:
+        v = parse_integrity_error(make_mysql_exc(1062, message))
+        assert v is not None
+        assert v.kind == "unique"
+        assert v.table == table
+        assert v.columns == columns
+        assert v.target_table is None
+
+    def test_not_null(self) -> None:
+        v = parse_integrity_error(make_mysql_exc(1048, "Column 'name' cannot be null"))
+        assert v is not None
+        assert v.kind == "not_null"
+        assert v.columns == ("name",)
+        assert v.table is None
+
+    def test_fk_missing(self) -> None:
+        v = parse_integrity_error(make_mysql_exc(1452, MYSQL_FK_MISSING))
+        assert v is not None
+        assert v.kind == "fk_missing"
+        assert v.columns == ("parent_id",)
+        assert v.table == "cap_child"
+        assert v.target_table == "cap_parent"
+
+    def test_fk_missing_composite(self) -> None:
+        v = parse_integrity_error(make_mysql_exc(1452, MYSQL_FK_MISSING_COMPOSITE))
+        assert v is not None
+        assert v.columns == ("x", "y")
+        assert v.target_table == "cap2_parent"
+
+    def test_restrict(self) -> None:
+        v = parse_integrity_error(make_mysql_exc(1451, MYSQL_RESTRICT))
+        assert v is not None
+        assert v.kind == "restrict"
+        assert v.columns == ("id",)
+        assert v.table == "cap_child"
+        assert v.target_table == "cap_child"
+
+    def test_unknown_code_returns_none(self) -> None:
+        exc = make_mysql_exc(1364, "Field 'name' doesn't have a default value")
+        assert parse_integrity_error(exc) is None
+
+
+# ---------------------------------------------------------------------------
 # B. to_api_exception — kind -> HTTP status / exception class mapping
 #    (needs app context for _humanize_table -> db.Model.registry)
 # ---------------------------------------------------------------------------
@@ -375,6 +511,17 @@ class TestToApiExceptionMapping:
             result = to_api_exception(exc)
         assert isinstance(result, ResourceInUse)
         assert result.HTTP_STATUS_CODE == 409
+
+    def test_mysql_duplicate_maps_to_integrity_conflict(self, app: Flask) -> None:
+        with app.app_context():
+            result = to_api_exception(make_mysql_exc(1062, MYSQL_DUPLICATE_EMAIL))
+        assert isinstance(result, IntegrityConflict)
+        assert result.fields == {"email": "Another cap user already uses this value."}
+
+    def test_mysql_restrict_maps_to_resource_in_use(self, app: Flask) -> None:
+        with app.app_context():
+            result = to_api_exception(make_mysql_exc(1451, MYSQL_RESTRICT))
+        assert isinstance(result, ResourceInUse)
 
     def test_integrity_conflict_error_code(self) -> None:
         assert IntegrityConflict.error_code() == "integrity_conflict"

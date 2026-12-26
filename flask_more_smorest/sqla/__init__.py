@@ -5,7 +5,7 @@ including the database instance, base model, schema utilities, and migration too
 """
 
 from .base_model import BaseModel
-from .database import db, get_request_query_stats, init_db
+from .database import UTCDateTime, db, get_request_query_stats, init_db
 from .migrations import (
     create_migration,
     downgrade_database,
@@ -17,6 +17,7 @@ from .schema import BaseSchema, create_model_schema
 __all__ = [
     "BaseModel",
     "BaseSchema",
+    "UTCDateTime",
     "create_migration",
     "create_model_schema",
     "db",
