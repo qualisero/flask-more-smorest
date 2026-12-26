@@ -6,6 +6,7 @@ This module provides exception classes and error handlers for the application.
 from .error_handlers import (
     RequestHandlers,
     handle_api_exception,
+    handle_data_error,
     handle_db_exception,
     handle_generic_exception,
     handle_integrity_error,
@@ -42,6 +43,7 @@ __all__ = [
     "UnprocessableEntity",
     "Violation",
     "handle_api_exception",
+    "handle_data_error",
     "handle_db_exception",
     "handle_generic_exception",
     "handle_integrity_error",
