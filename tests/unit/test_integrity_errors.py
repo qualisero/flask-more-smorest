@@ -19,7 +19,7 @@ import pytest
 import sqlalchemy as sa
 from flask import Flask
 from flask.testing import FlaskClient
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 
 from flask_more_smorest import db
 from flask_more_smorest.error import RequestHandlers
@@ -633,6 +633,14 @@ class TestSanitisedHandlersOutsideDebug:
                 Exception(3819, "Check constraint 'qty_not_negative' is violated."),
             )
 
+        @app.route("/data-error")
+        def data_error() -> str:
+            raise DataError(
+                "INSERT INTO thing (qty) VALUES (3000000000)",
+                {"qty": 3000000000},
+                Exception(1264, 'value "3000000000" is out of range for type integer'),
+            )
+
         @app.route("/integrity-error")
         def integrity_error() -> str:
             raise sa.exc.IntegrityError(
@@ -660,6 +668,18 @@ class TestSanitisedHandlersOutsideDebug:
         assert res.status_code == 422
         assert res.get_json()["type"].endswith("integrity_conflict")
         assert "qty_not_negative" not in res.get_data(as_text=True)
+
+    def test_data_error_gives_422(self, prod_client: FlaskClient, caplog: pytest.LogCaptureFixture) -> None:
+        with caplog.at_level("WARNING"):
+            res = prod_client.get("/data-error")
+        assert res.status_code == 422
+        assert res.get_json()["detail"] == "A value is out of range or too long"
+        assert "Data error" in caplog.text
+        assert "code=1264) in data_error" in caplog.text
+        for text in (res.get_data(as_text=True), caplog.text):
+            assert "3000000000" not in text
+            assert "INSERT INTO" not in text
+            assert "out of range for type" not in text
 
     def test_integrity_error_structured_and_sanitised(self, prod_client: FlaskClient) -> None:
         res = prod_client.get("/integrity-error")

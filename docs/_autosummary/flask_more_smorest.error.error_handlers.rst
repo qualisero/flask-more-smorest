@@ -9,6 +9,7 @@ flask\_more\_smorest.error.error\_handlers
    .. autosummary::
    
       handle_api_exception
+      handle_data_error
       handle_db_exception
       handle_generic_exception
       handle_integrity_error
