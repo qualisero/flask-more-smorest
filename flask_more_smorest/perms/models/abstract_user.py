@@ -9,7 +9,7 @@ from __future__ import annotations
 import enum
 import logging
 import uuid
-from typing import TYPE_CHECKING, Any, Self, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, Self, TypeVar
 
 import sqlalchemy as sa
 from sqlalchemy.ext.declarative import declared_attr
@@ -66,6 +66,7 @@ class AbstractUser(BasePermsModel):
     __abstract__ = True  # No table is created
     __tablename__ = "user"
     __table_args__ = {"extend_existing": True}  # noqa: RUF012
+    __write_only_fields__: ClassVar[tuple[str, ...]] = ("password",)
 
     email: Mapped[str] = mapped_column(sa.String(128), unique=True, nullable=False)
     password: Mapped[bytes | None] = mapped_column(sa.LargeBinary(128), nullable=True)
