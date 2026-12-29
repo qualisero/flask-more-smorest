@@ -42,7 +42,9 @@ def _clone_field(field: ma.fields.Field[Any]) -> ma.fields.Field[Any]:
     return new_field
 
 
-def generate_filter_schema(base_schema: type[ma.Schema] | ma.Schema) -> type[ma.Schema]:
+def generate_filter_schema(
+    base_schema: type[ma.Schema] | ma.Schema, *, max_page_size: int | None = None
+) -> type[ma.Schema]:
     """Generate a filtering schema from a base schema.
 
     This function creates a new schema class that can be used for filtering
@@ -55,6 +57,7 @@ def generate_filter_schema(base_schema: type[ma.Schema] | ma.Schema) -> type[ma.
 
     Args:
         base_schema: The base Marshmallow schema class to derive filters from
+        max_page_size: Largest page_size accepted. When set, page_size=0 (all rows) is refused.
 
     Returns:
         A new schema class suitable for filtering operations with all fields
@@ -172,7 +175,7 @@ def generate_filter_schema(base_schema: type[ma.Schema] | ma.Schema) -> type[ma.
         load_default=None,
         load_only=True,
         required=False,
-        validate=validate.Range(min=0),
+        validate=validate.Range(min=0 if max_page_size is None else 1, max=max_page_size),
     )
     # When nulls_match=true, every produced filter condition is widened to
     # (condition OR model_field IS NULL) — "null in local data counts as a match".

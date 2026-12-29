@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `CRUDBlueprint(max_page_size=...)` limits the `page_size` a client may ask for. A larger one, or 0
+  (all rows), gives a 422. Without it, nothing changes.
+
 ## [0.19.5] - 2026-12-29
 
 ### Security

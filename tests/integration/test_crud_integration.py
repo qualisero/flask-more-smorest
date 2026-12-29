@@ -348,6 +348,7 @@ class TestIndexPagination:
         product_model: type[BaseModel],
         *,
         default_page_size: int | None,
+        max_page_size: int | None = None,
         order_by: Sequence[Any] | None = None,
     ) -> tuple["FlaskClient", str]:
         rand_str = uuid.uuid4().hex
@@ -359,6 +360,7 @@ class TestIndexPagination:
             schema=product_model.Schema,
             url_prefix=url_prefix,
             default_page_size=default_page_size,
+            max_page_size=max_page_size,
             order_by=order_by,
         )
         api.register_blueprint(blueprint)
@@ -382,6 +384,31 @@ class TestIndexPagination:
 
             second_page = client.get(f"{url}?page=2&page_size=5")
             assert [p["name"] for p in second_page.get_json()] == [f"Product {i:02d}" for i in range(5, 10)]
+
+    @pytest.mark.parametrize(
+        ("max_page_size", "page_size", "status"),
+        [(10, 10, 200), (10, 11, 422), (10, 0, 422), (None, 1000, 200), (None, 0, 200)],
+    )
+    def test_max_page_size(
+        self,
+        app: Flask,
+        api: Api,
+        product_model: type[BaseModel],
+        max_page_size: int | None,
+        page_size: int,
+        status: int,
+    ) -> None:
+        client, url = self._client(app, api, product_model, default_page_size=5, max_page_size=max_page_size)
+
+        with app.app_context(), product_model.bypass_perms():
+            assert client.get(f"{url}?page_size={page_size}").status_code == status
+
+    @pytest.mark.parametrize("default_page_size", [None, 0, 11])
+    def test_max_page_size_refuses_a_default_outside_it(
+        self, app: Flask, api: Api, product_model: type[BaseModel], default_page_size: int | None
+    ) -> None:
+        with pytest.raises(ValueError, match="max_page_size"):
+            self._client(app, api, product_model, default_page_size=default_page_size, max_page_size=10)
 
     def test_index_order_by_overrides_default_order(self, app: Flask, api: Api, product_model: type[BaseModel]) -> None:
         client, url = self._client(
