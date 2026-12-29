@@ -237,19 +237,18 @@ INDEX endpoints support automatic pagination:
    # Combine with filters
    GET /api/users/?page=2&page_size=10&is_enabled=true
 
-Response includes pagination metadata:
+The body is a plain list. The ``X-Pagination`` response header holds the totals, as JSON:
 
 .. code-block:: text
 
-   {
-       "data": [...],
-       "pagination": {
-           "page": 2,
-           "page_size": 10,
-           "total": 47,
-           "total_pages": 5
-       }
-   }
+   X-Pagination: {"total": 47, "total_pages": 5, "first_page": 1, "last_page": 5, "page": 2, "previous_page": 1, "next_page": 3}
+
+``page_size=0`` returns every row, and there is no maximum by default. Pass ``max_page_size``
+to set one: a larger ``page_size``, or 0, then gives a 422.
+
+.. code-block:: python
+
+   products = CRUDBlueprint("products", __name__, model=Product, schema=Product.Schema, max_page_size=100)
 
 Rows are ordered by ``created_at``, then by primary key, so pages never overlap.
 Pass ``order_by`` to change the order; the primary key is still appended as a tiebreaker:

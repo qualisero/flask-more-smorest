@@ -177,6 +177,8 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
         skip_methods: List of CRUDMethod to explicitly disable.
             Applied after methods resolution. Useful when using dict-style
             methods to disable specific defaults.
+        max_page_size: Largest ``page_size`` a client may ask for. A larger one, or
+            0 (all rows), gives a 422. Defaults to None: no maximum.
         order_by: Order of the INDEX rows, as accepted by ``Select.order_by``
             (e.g. ``[Product.name]``). Defaults to ``created_at``. The primary
             key is always appended, so that pages never overlap.
@@ -265,6 +267,7 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
         url_defaults: dict[str, Any] | None = None,
         root_path: str | None = None,
         cli_group: str | None = None,
+        max_page_size: int | None = None,
     ) -> None:
         """Initialize CRUD blueprint with model and schema configuration."""
         if db_session is None:
@@ -274,7 +277,10 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
         else:
             self._db_session = db_session
 
+        if max_page_size is not None and not 1 <= (default_page_size or 0) <= max_page_size:
+            raise ValueError("max_page_size needs a default_page_size between 1 and max_page_size")
         self._default_page_size = default_page_size
+        self._max_page_size = max_page_size
         self._order_by = order_by
 
         self._config = self._build_config(
@@ -597,7 +603,9 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
                 index_schema_class = self._resolve_schema_class(
                     index_schema_candidate, config=config, method=CRUDMethod.INDEX
                 )
-                query_filter_schema = generate_filter_schema(base_schema=index_schema_class)
+                query_filter_schema = generate_filter_schema(
+                    base_schema=index_schema_class, max_page_size=self._max_page_size
+                )
                 # The primary key makes the order total: without it, LIMIT/OFFSET pages can overlap.
                 index_order = (*(self._order_by or (model_cls.created_at,)), *sa.inspect(model_cls).primary_key)
 
