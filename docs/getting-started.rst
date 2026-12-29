@@ -178,9 +178,6 @@ CRUD endpoints automatically support filtering and pagination:
    # Pagination
    GET /api/critters/?page=2&page_size=20
 
-   # String matching
-   GET /api/critters/?name__like=%fluffy%
-
 Error Handling
 --------------
 
