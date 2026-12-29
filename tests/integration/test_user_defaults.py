@@ -763,3 +763,31 @@ def test_to_many_relationships_are_read_only_unless_declared(user_client: FlaskC
 
     assert {"roles", "settings", "tokens"} <= User.Schema().dump_fields.keys() - User.Schema().load_fields.keys()
     assert "roles" in RolesSchema().load_fields
+
+
+def test_generated_user_schema_never_returns_the_password(user_client: FlaskClient) -> None:
+    from marshmallow_sqlalchemy import auto_field
+
+    from flask_more_smorest.sqla import BaseSchema
+
+    class DeclaredSchema(User.Schema):
+        password = auto_field()
+
+    class OwnMetaSchema(User.Schema):
+        class Meta:
+            model = User
+
+    class FieldListSchema(User.Schema):
+        class Meta:
+            fields = ("email", "password")
+
+    class HandWrittenSchema(BaseSchema):
+        class Meta:
+            model = User
+
+    user = _create_user_with_role("user@example.com")
+    for schema in (User.Schema(), DeclaredSchema(), OwnMetaSchema(), FieldListSchema(), HandWrittenSchema()):
+        assert "password" in schema.load_fields
+        dumped = cast(dict[str, Any], schema.dump(user))
+        assert dumped["email"] == "user@example.com"
+        assert "password" not in dumped

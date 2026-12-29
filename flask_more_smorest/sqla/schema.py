@@ -10,13 +10,30 @@ from typing import TYPE_CHECKING, Any
 
 from flask import request
 from marshmallow import fields, pre_load
-from marshmallow_sqlalchemy import ModelConverter, SQLAlchemyAutoSchema
+from marshmallow_sqlalchemy import ModelConverter, SQLAlchemyAutoSchema, SQLAlchemyAutoSchemaOpts
 
 if TYPE_CHECKING:
     from sqlalchemy.orm.properties import ColumnProperty
 
     # Type alias for SQLAlchemy column or relationship property
     PropertyOrColumn = ColumnProperty[Any] | Any
+
+
+class WriteOnlyConverter(ModelConverter):
+    """Accept the fields a model names in ``__write_only_fields__``, but never return them."""
+
+    def property2field(self, prop: Any, **kwargs: Any) -> Any:
+        if prop.key in getattr(prop.parent.class_, "__write_only_fields__", ()):
+            kwargs.setdefault("load_only", True)
+        return super().property2field(prop, **kwargs)
+
+
+class BaseSchemaOpts(SQLAlchemyAutoSchemaOpts):
+    """Use WriteOnlyConverter in schemas whose own ``class Meta`` names no converter."""
+
+    def __init__(self, meta: Any, *args: Any, **kwargs: Any) -> None:
+        super().__init__(meta, *args, **kwargs)
+        self.model_converter = getattr(meta, "model_converter", WriteOnlyConverter)
 
 
 class BaseSchema(SQLAlchemyAutoSchema[Any]):
@@ -36,6 +53,8 @@ class BaseSchema(SQLAlchemyAutoSchema[Any]):
         ...         model = Article
         ...         include_relationships = True
     """
+
+    OPTIONS_CLASS = BaseSchemaOpts
 
     is_writable = fields.Boolean(dump_only=True)
 
@@ -74,7 +93,7 @@ class BaseSchema(SQLAlchemyAutoSchema[Any]):
         return data
 
 
-class BaseModelConverter(ModelConverter):
+class BaseModelConverter(WriteOnlyConverter):
     """Model converter for SQLAlchemy models with enhanced relationship handling.
 
     This converter extends marshmallow_sqlalchemy's ModelConverter to provide

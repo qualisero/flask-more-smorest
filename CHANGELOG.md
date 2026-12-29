@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `User.Schema`, the generated schema of a user model, no longer returns the password hash. The field
+  is now write-only there, and in every `BaseSchema` for a user model that does not declare it itself.
+  `UserSchema` and the default `UserBlueprint` routes never returned it.
+
 ## [0.20.1] - 2026-12-29
 
 ### Fixed
