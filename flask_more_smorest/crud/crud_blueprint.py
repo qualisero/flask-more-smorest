@@ -604,7 +604,7 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
                     index_schema_candidate, config=config, method=CRUDMethod.INDEX
                 )
                 query_filter_schema = generate_filter_schema(
-                    base_schema=index_schema_class, max_page_size=self._max_page_size
+                    base_schema=index_schema_class, max_page_size=self._max_page_size, model=model_cls
                 )
                 # The primary key makes the order total: without it, LIMIT/OFFSET pages can overlap.
                 index_order = (*(self._order_by or (model_cls.created_at,)), *sa.inspect(model_cls).primary_key)

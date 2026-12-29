@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Lists no longer offer filters that failed with a 500: relationships (`?roles=`), properties
+  (`?is_writable=`) and write-only fields (`?password=`). They now give a 422, and are gone from the
+  OpenAPI document.
+- `__in` filters on enum fields work. They always gave a 500.
+- The documentation listed filters that do not exist, such as `__gt` and `__like`.
+
+### Security
+
+- Write-only fields can no longer be filtered on. A client that could list rows could test guesses
+  of a write-only text column.
+
 ## [0.20.0] - 2026-12-29
 
 ### Added

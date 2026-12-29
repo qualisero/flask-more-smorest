@@ -199,6 +199,23 @@ class TestGenerateFilterSchema:
         assert "status__in" in filter_schema.fields
         assert isinstance(filter_schema.fields["status__in"], fields.List)
 
+    def test_write_only_fields_have_no_filter(self) -> None:
+        """A filter on a write-only field would let a reader guess its value."""
+
+        class SecretSchema(Schema):
+            name = fields.String()
+            secret = fields.String(load_only=True)
+
+        filter_fields = generate_filter_schema(SecretSchema)().fields
+        assert "name" in filter_fields
+        assert "secret" not in filter_fields
+
+    def test_model_limits_filters_to_its_columns(self, query_model: type[BaseModel]) -> None:
+        """Fields that are not columns, such as price here, cannot be compared in SQL."""
+        filter_fields = generate_filter_schema(QueryTestSchema, model=query_model)().fields
+        assert {"name", "age", "age__min", "created_at__from", "page"} <= set(filter_fields)
+        assert not {"price", "price__min", "price__max"} & set(filter_fields)
+
     def test_filter_schema_includes_pagination_fields(self) -> None:
         """Pagination parameters should always be available and optional."""
         filter_schema_class = generate_filter_schema(QueryTestSchema)
@@ -332,6 +349,16 @@ class TestGetStatementsFromFilters:
         statements = get_statements_from_filters(filters_dict, query_model)
 
         assert len(statements) == 2
+
+    def test_in_filter_matches_any_value(self, query_model: type[BaseModel]) -> None:
+        """__in compares against the whole list."""
+        db.create_all()
+        db.session.add_all([query_model(name=name) for name in ("a", "b", "c")])
+        db.session.commit()
+
+        statements = get_statements_from_filters({"name__in": ["a", "c"]}, query_model)
+        rows = db.session.execute(sa.select(query_model).filter(*statements)).scalars()
+        assert sorted(row.name for row in rows) == ["a", "c"]
 
     def test_none_values_ignored(self, query_model: type[BaseModel]) -> None:
         """Test that None values are ignored in filtering."""

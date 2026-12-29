@@ -187,28 +187,19 @@ Numeric Filtering
 
 .. code-block:: bash
 
-   # Greater than
-   GET /api/users/?age__gt=18
-
-   # Less than
-   GET /api/users/?age__lt=65
-
    # Greater than or equal
-   GET /api/users/?age__gte=21
+   GET /api/users/?age__min=21
 
    # Less than or equal
-   GET /api/users/?age__lte=60
+   GET /api/users/?age__max=60
 
-String Matching
-^^^^^^^^^^^^^^^
+Enum Filtering
+^^^^^^^^^^^^^^
 
 .. code-block:: bash
 
-   # SQL LIKE pattern
-   GET /api/users/?email__like=%@example.com
-
-   # Case-insensitive LIKE
-   GET /api/users/?username__ilike=john%
+   # Any of several values
+   GET /api/articles/?status__in=DRAFT&status__in=PUBLISHED
 
 Boolean Filtering
 ^^^^^^^^^^^^^^^^^
@@ -216,7 +207,9 @@ Boolean Filtering
 .. code-block:: bash
 
    GET /api/users/?is_enabled=true
-   GET /api/users/?is_admin=false
+
+Only columns of the model can be filtered on. Relationships, properties such as ``is_writable``,
+and write-only fields such as ``password`` give a 422, like any unknown parameter.
 
 Pagination
 ----------

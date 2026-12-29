@@ -42,8 +42,16 @@ def _clone_field(field: ma.fields.Field[Any]) -> ma.fields.Field[Any]:
     return new_field
 
 
+def _column_names(model: type[BaseModel]) -> set[str]:
+    """Names of the model attributes that are columns, the only ones a filter can compare."""
+    return set(inspect(model).columns.keys())
+
+
 def generate_filter_schema(
-    base_schema: type[ma.Schema] | ma.Schema, *, max_page_size: int | None = None
+    base_schema: type[ma.Schema] | ma.Schema,
+    *,
+    max_page_size: int | None = None,
+    model: type[BaseModel] | None = None,
 ) -> type[ma.Schema]:
     """Generate a filtering schema from a base schema.
 
@@ -55,9 +63,13 @@ def generate_filter_schema(
     - Enum fields get __in list filters
     - Adds optional pagination parameters (page, page_size) to allow validation
 
+    Write-only fields get no filter: one would let a reader guess values the API never shows.
+
     Args:
         base_schema: The base Marshmallow schema class to derive filters from
         max_page_size: Largest page_size accepted. When set, page_size=0 (all rows) is refused.
+        model: Model the filters apply to. When set, fields that are not columns of it
+            (relationships, properties) get no filter.
 
     Returns:
         A new schema class suitable for filtering operations with all fields
@@ -83,7 +95,12 @@ def generate_filter_schema(
     field_definitions: dict[str, ma.fields.Field[Any]] = {}
     preserved_fields: dict[str, ma.fields.Field[Any]] = {}
 
+    columns = None if model is None else _column_names(model)
+
     for field_name, field_obj in base_instance.fields.items():
+        if field_obj.load_only or (columns is not None and (field_obj.attribute or field_name) not in columns):
+            continue
+
         new_fields: dict[str, ma.fields.Field[Any]] = {}
         keep_original = True
 
@@ -102,7 +119,7 @@ def generate_filter_schema(
 
         if isinstance(field_obj, ma.fields.Enum):
             enum_field = ma.fields.List(
-                ma.fields.Enum(field_obj.enum),
+                _clone_field(field_obj),
                 load_default=None,
                 load_only=True,
                 dump_only=False,
@@ -237,6 +254,7 @@ def get_statements_from_filters(kwargs: Mapping[str, Any], model: type[BaseModel
     SQLAlchemy WHERE clause conditions, supporting:
     - Range queries: field__from (>=) and field__to (<=)
     - Numeric ranges: field__min (>=) and field__max (<=)
+    - Lists: field__in (any of the values)
     - Exact equality: field = value
 
     All filter field names are validated against the model's columns to
@@ -265,7 +283,7 @@ def get_statements_from_filters(kwargs: Mapping[str, Any], model: type[BaseModel
     nulls_match = bool(kwargs.pop("nulls_match", False))
 
     # Get valid column names from the model for validation
-    valid_columns = {col.name for col in inspect(model).columns}
+    valid_columns = _column_names(model)
 
     for field_name, value in kwargs.items():
         if value is None:
@@ -286,6 +304,8 @@ def get_statements_from_filters(kwargs: Mapping[str, Any], model: type[BaseModel
             condition = model_field >= value
         elif field_name.endswith("__max"):
             condition = model_field <= value
+        elif field_name.endswith("__in"):
+            condition = model_field.in_(value)
         else:
             condition = model_field == value
 

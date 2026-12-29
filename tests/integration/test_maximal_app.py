@@ -787,6 +787,30 @@ class TestMaximalFeatureIntegration:
         assert len(data) == 1
         assert data[0]["title"] == "Range Article 1"
 
+    def test_every_documented_filter_works(self, api_with_blueprints: Api, admin_client: "FlaskClient") -> None:
+        """The OpenAPI document must only list filters that a request can use."""
+        from flask_more_smorest.perms.user_schemas import UserSchema
+
+        api_with_blueprints.register_blueprint(
+            CRUDBlueprint("people", __name__, model=User, schema=UserSchema, url_prefix="/api/people/")
+        )
+        samples = {"boolean": "true", "integer": "1", "number": "1", "string": "x"}
+        formats = {"uuid": str(uuid.uuid4()), "date-time": "2026-01-01T00:00:00+00:00"}
+        spec = cast(dict[str, Any], api_with_blueprints.spec.to_dict())
+
+        for url in ("/api/people/", "/api/articles/", "/api/comments/"):
+            names = set()
+            for parameter in spec["paths"][url]["get"]["parameters"]:
+                schema = parameter["schema"]
+                value = formats.get(schema.get("format"), samples[schema["type"]])
+                response = admin_client.get(url, query_string={parameter["name"]: value})
+                assert response.status_code == 200, (url, parameter["name"], response.get_json())
+                names.add(parameter["name"])
+            assert {"created_at__from", "page"} <= names
+
+        for name in ("roles", "is_writable", "is_admin", "password"):
+            assert admin_client.get("/api/people/", query_string={name: "true"}).status_code == 422, name
+
     def test_user_domain_role_and_token_models(self, db_session: "scoped_session[Session]") -> None:
         """Domain, UserRole, Token, and UserSetting models integrate end-to-end."""
 
