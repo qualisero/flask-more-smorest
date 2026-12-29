@@ -57,7 +57,8 @@ def init_jwt(app: Flask) -> None:
         identity = jwt_data["sub"]
         user = db.session.get(User, uuid.UUID(identity))
 
-        if user is None:
+        # Login refuses disabled users too, but a token may be older than the change.
+        if user is None or not user.is_enabled:
             return None
 
         return user

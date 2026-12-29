@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- A disabled user gets a 401 on every request. Before, tokens issued earlier kept working.
+- Only another admin can change `is_enabled` through the API. Users could enable or disable themselves.
+- To-many relationships, such as `roles`, `settings` and `tokens` of a user, are read-only in generated
+  schemas, as to-one relationships already were. A user could take over a role by sending its id.
+  Sending such a field now gives a 422. Declare it with `auto_field(dump_only=False)` to accept it.
+
 ## [0.19.4] - 2026-12-27
 
 ### Fixed

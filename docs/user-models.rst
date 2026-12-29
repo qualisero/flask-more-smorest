@@ -49,7 +49,8 @@ Fields
 
 - ``email``: str - Unique email address (required)
 - ``password``: bytes | None - Hashed password storage (set via ``set_password``)
-- ``is_enabled``: bool - Whether user account is enabled (default: True)
+- ``is_enabled``: bool - Whether user account is enabled (default: True). Tokens of a disabled user are refused.
+  Through the API, only another admin can change it.
 - ``id``: UUID - Inherited from BasePermsModel
 - ``created_at``, ``updated_at``: datetime - Inherited from BasePermsModel
 

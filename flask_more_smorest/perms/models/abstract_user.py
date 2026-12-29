@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.declarative import declared_attr
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from ...error.exceptions import UnprocessableEntity
+from ...error.exceptions import ForbiddenError, UnprocessableEntity
 from ...utils import check_password_hash, generate_password_hash
 from ..base_perms_model import BasePermsModel
 from ..user_context import AdminRole
@@ -179,6 +179,11 @@ class AbstractUser(BasePermsModel):
                     fields={"old_password": "Old password is incorrect"},
                     location="json",
                 )
+
+        if kwargs.get("is_enabled", self.is_enabled) != self.is_enabled and not self._should_bypass_perms():
+            current_user = self.get_current_user()
+            if current_user is None or current_user.id == self.id or not current_user.is_admin:
+                raise ForbiddenError("Only another admin can enable or disable an account")
 
         super().update(commit=False, **kwargs)
         if password:

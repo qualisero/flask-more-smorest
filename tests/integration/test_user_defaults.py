@@ -695,3 +695,71 @@ def test_defaults_current_user_none_when_not_authenticated(app: Flask, db_sessio
     with app.test_request_context():
         current = User.get_current_user()
         assert current is None
+
+
+# ============================================================================
+# Users and their own access rights
+# ============================================================================
+
+
+@pytest.fixture
+def user_client(app: Flask, db_session: None) -> FlaskClient:
+    """Client of an app with the default user routes."""
+    Api(app).register_blueprint(UserBlueprint(register=False))
+    return app.test_client()
+
+
+def _login(client: FlaskClient, user: Any) -> dict[str, str]:
+    """Log in for a real token and return the request headers."""
+    resp = client.post("/api/users/login/", json={"email": user.email, "password": "secret"})
+    assert resp.status_code == 200
+    return {"Authorization": f"Bearer {resp.get_json()['access_token']}"}
+
+
+def test_disabled_user_is_refused_with_an_old_token(user_client: FlaskClient) -> None:
+    admin = _create_user_with_role("admin@example.com", BaseRoleEnum.ADMIN)
+    user = _create_user_with_role("user@example.com")
+    url = f"/api/users/{user.id}"
+    admin_headers, headers = _login(user_client, admin), _login(user_client, user)
+
+    assert user_client.patch(url, headers=admin_headers, json={"is_enabled": False}).status_code == 200
+    assert user_client.get("/api/users/me", headers=headers).status_code == 401
+    assert user_client.patch(url, headers=headers, json={"is_enabled": True}).status_code == 401
+
+    assert user_client.patch(url, headers=admin_headers, json={"is_enabled": True}).status_code == 200
+    assert user_client.get("/api/users/me", headers=headers).status_code == 200
+
+
+@pytest.mark.parametrize("role", [BaseRoleEnum.USER, BaseRoleEnum.ADMIN, BaseRoleEnum.SUPERADMIN])
+def test_users_cannot_disable_themselves(user_client: FlaskClient, role: BaseRoleEnum) -> None:
+    user = _create_user_with_role("user@example.com", role)
+    url, headers = f"/api/users/{user.id}", _login(user_client, user)
+
+    assert user_client.patch(url, headers=headers, json={"is_enabled": False}).status_code == 403
+    # An unchanged value passes, so a client may send back what it read.
+    payload = {"is_enabled": True, "email": "new@example.com"}
+    assert user_client.patch(url, headers=headers, json=payload).status_code == 200
+
+
+@pytest.mark.parametrize("field", ["roles", "settings", "tokens"])
+def test_users_cannot_take_over_related_rows(user_client: FlaskClient, field: str) -> None:
+    admin = _create_user_with_role("admin@example.com", BaseRoleEnum.ADMIN)
+    user = _create_user_with_role("user@example.com")
+    db.session.add_all([Token(user_id=admin.id, token="t"), UserSetting(user_id=admin.id, key="k", value="v")])
+    db.session.commit()
+    row = getattr(admin, field)[0]
+
+    resp = user_client.patch(f"/api/users/{user.id}", headers=_login(user_client, user), json={field: [str(row.id)]})
+    assert resp.status_code == 422
+    db.session.refresh(row)
+    assert row.user_id == admin.id
+
+
+def test_to_many_relationships_are_read_only_unless_declared(user_client: FlaskClient) -> None:
+    from marshmallow_sqlalchemy import auto_field
+
+    class RolesSchema(User.Schema):
+        roles = auto_field(dump_only=False)
+
+    assert {"roles", "settings", "tokens"} <= User.Schema().dump_fields.keys() - User.Schema().load_fields.keys()
+    assert "roles" in RolesSchema().load_fields

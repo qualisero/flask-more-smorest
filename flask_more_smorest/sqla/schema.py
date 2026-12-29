@@ -82,6 +82,17 @@ class BaseModelConverter(ModelConverter):
     and dump_only settings.
     """
 
+    def property2field(self, prop: Any, **kwargs: Any) -> Any:
+        """Convert a property to a field, with to-many relationships read-only.
+
+        The base class applies ``_add_relationship_kwargs`` to the items only, not to the
+        list around them, so clients could move existing rows from one parent to another.
+        Declare ``auto_field(dump_only=False)`` in a schema to make one writable.
+        """
+        if getattr(prop, "uselist", False):
+            kwargs.setdefault("dump_only", True)
+        return super().property2field(prop, **kwargs)
+
     def _add_relationship_kwargs(self, kwargs: dict[str, Any], prop: PropertyOrColumn) -> None:
         """Add keyword arguments to kwargs (in-place) based on the relationship property.
 
