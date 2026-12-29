@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-29
+
 ### Security
 
 - `User.Schema`, the generated schema of a user model, no longer returns the password hash. The field
