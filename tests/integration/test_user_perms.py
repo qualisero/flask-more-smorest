@@ -21,7 +21,7 @@ from flask import Flask
 from flask_jwt_extended import create_access_token
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from flask_more_smorest import db, init_db, init_jwt
+from flask_more_smorest import Api, CRUDBlueprint, db, init_db, init_jwt
 from flask_more_smorest.error.exceptions import ForbiddenError
 from flask_more_smorest.perms import clear_registration, init_fms
 from flask_more_smorest.perms.base_perms_model import BasePermsModel
@@ -110,6 +110,11 @@ def user_perms_app(custom_models: SimpleNamespace) -> Flask:
     init_fms(user=custom_models.CustomUserModel)
     init_db(app)
     init_jwt(app)
+
+    Document = custom_models.Document
+    Api(app).register_blueprint(
+        CRUDBlueprint("documents", __name__, model=Document, schema=Document.Schema, url_prefix="/documents/")
+    )
 
     return app
 
@@ -303,3 +308,67 @@ class TestCustomUserModelExtension:
             verified_user.update(bio="Admin updated bio")  # Should not raise
             assert unverified_user.can_write()
             unverified_user.update(bio="Admin updated unverified bio")  # Should not raise
+
+
+class TestWriteCheckBeforeChange:
+    """A user who can read a record cannot pass the write check with the values they send."""
+
+    @pytest.fixture
+    def documents(
+        self, db_session: scoped_session[Session], test_users: dict[str, uuid.UUID], custom_models: SimpleNamespace
+    ) -> SimpleNamespace:
+        """A public document of the unverified user, and a private one of the verified user."""
+        Document = custom_models.Document
+        theirs = Document(title="Theirs", content="c", is_public=True, owner_id=test_users["unverified_id"])
+        mine = Document(title="Mine", content="c", owner_id=test_users["verified_id"])
+        db_session.add_all([theirs, mine])
+        db_session.commit()
+        return SimpleNamespace(theirs=theirs, mine=mine)
+
+    def test_patch_cannot_take_over_a_readable_record(
+        self,
+        user_perms_app: Flask,
+        db_session: scoped_session[Session],
+        test_users: dict[str, uuid.UUID],
+        user_tokens: dict[str, str],
+        documents: SimpleNamespace,
+    ) -> None:
+        client = user_perms_app.test_client()
+        headers = {"Authorization": f"Bearer {user_tokens['verified']}"}
+        me, them = test_users["verified_id"], test_users["unverified_id"]
+        theirs_id, mine_id = documents.theirs.id, documents.mine.id
+
+        for doc_id, payload in (
+            (theirs_id, {"title": "x"}),
+            (theirs_id, {"owner_id": str(me)}),  # take it over
+            (mine_id, {"owner_id": str(them)}),  # give mine away
+        ):
+            response = client.patch(f"/documents/{doc_id}", json=payload, headers=headers)
+            assert response.status_code == 403, payload
+            db_session.rollback()  # the end of a real request discards the session
+
+        assert documents.theirs.owner_id == them
+        assert documents.theirs.title == "Theirs"
+        assert documents.mine.owner_id == me
+
+    def test_update_refuses_before_touching_the_record(
+        self,
+        user_perms_app: Flask,
+        db_session: scoped_session[Session],
+        test_users: dict[str, uuid.UUID],
+        user_tokens: dict[str, str],
+        documents: SimpleNamespace,
+    ) -> None:
+        theirs = documents.theirs
+        me, them = test_users["verified_id"], test_users["unverified_id"]
+
+        with user_perms_app.test_request_context(headers={"Authorization": f"Bearer {user_tokens['verified']}"}):
+            with pytest.raises(ForbiddenError):
+                theirs.update(owner_id=me)
+            assert not sa.inspect(theirs).modified
+            assert theirs.owner_id == them
+
+            # Model code that sets the field itself is trusted: save() checks the record as it is now.
+            theirs.owner_id = me
+            theirs.save()
+            assert theirs.owner_id == me

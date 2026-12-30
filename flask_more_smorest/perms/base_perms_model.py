@@ -298,6 +298,13 @@ class BasePermsModel(SQLABaseModel):
             self._check_permission("write")
         return super().save(commit=commit)
 
+    def update(self, commit: bool = True, **kwargs: Any) -> None:
+        """Refuse before touching anything: save() only sees the record with the new values."""
+        state = cast(InstanceState[Any], sa.inspect(self))
+        if not (getattr(state, "transient", False) or getattr(state, "pending", False)):
+            self._check_permission("write")
+        super().update(commit=commit, **kwargs)
+
     def delete(self, commit: bool = True) -> None:
         """Extend BaseModel delete with permission checks."""
         self._check_permission("delete")
