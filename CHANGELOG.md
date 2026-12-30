@@ -7,14 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.3] - 2026-12-30
+
 ### Security
 
 - `update()` on a permission-aware model now checks write permission before it changes anything.
   It used to set the new values first, so the check in `save()` only saw the record with those
   values. A user who could read a record but not change it could send a value the rule reads, such
   as their own id as the owner, and the `PATCH` was saved. `PATCH` now answers 403 and leaves the
-  record untouched. All earlier versions are affected, for models whose `_can_write` reads a field
-  that `PATCH` accepts.
+  record untouched. Only models whose `_can_write` reads a field that `PATCH` accepts are affected.
+  Confirmed on five versions from 0.10.2 to 0.20.2; treat every earlier version as affected.
 
 ### Changed
 
