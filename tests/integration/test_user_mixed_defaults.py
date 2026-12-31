@@ -12,9 +12,10 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 from flask import Flask
+from flask_jwt_extended import create_access_token
 from sqlalchemy.orm import Mapped, mapped_column
 
-from flask_more_smorest import Api, db, init_db, init_jwt
+from flask_more_smorest import Api, CRUDBlueprint, db, init_db, init_jwt
 from flask_more_smorest.perms import UserBlueprint, clear_registration, init_fms
 from flask_more_smorest.perms.models.abstract_role import AbstractUserRole
 from flask_more_smorest.perms.models.abstract_setting import AbstractUserSetting
@@ -167,3 +168,32 @@ def test_mixed_defaults(app: Flask) -> None:
     client = app.test_client()
     resp = client.post("/api/users/login/", json={"email": "sam@example.com", "password": "secret"})
     assert resp.status_code == 200
+
+
+def test_role_rules_apply_to_a_custom_role_class(app: Flask, custom_models: SimpleNamespace) -> None:
+    """A role class built on AbstractUserRole gets the same write rule as the default UserRole."""
+    user_cls, role_cls = custom_models.CustomUser, custom_models.CustomUserRole
+    blueprint = CRUDBlueprint("role", __name__, model=role_cls, schema=role_cls.Schema, url_prefix="/role/")
+    Api(app).register_blueprint(blueprint)
+    client = app.test_client()
+
+    with app.app_context():
+        db.create_all()
+        ids, headers = {}, {}
+        for name in ("user", "admin"):
+            user = user_cls(email=f"{name}@example.com")
+            db.session.add(user)
+            db.session.flush()
+            db.session.add(role_cls(user_id=user.id, role=name))
+            db.session.commit()
+            ids[name] = str(user.id)
+            headers[name] = {"Authorization": f"Bearer {create_access_token(identity=ids[name])}"}
+
+    def post(caller: str, target: str, role: str) -> int:
+        payload = {"user_id": ids[target], "_role": role, "domain_id": None}
+        return client.post("/role/", headers=headers[caller], json=payload).status_code
+
+    assert post("user", "user", "SUPERADMIN") == 403
+    assert post("admin", "admin", "SUPERADMIN") == 403
+    assert post("admin", "user", "ADMIN") == 403
+    assert post("admin", "user", "EDITOR") == 200

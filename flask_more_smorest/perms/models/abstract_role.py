@@ -8,13 +8,15 @@ from __future__ import annotations
 
 import enum
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
+from flask import has_request_context
 from sqlalchemy.ext.declarative import declared_attr
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..base_perms_model import BasePermsModel
+from ..user_context import ROLE_ADMIN, ROLE_SUPERADMIN
 
 if TYPE_CHECKING:
     from .abstract_user import AbstractUser
@@ -178,3 +180,55 @@ class AbstractUserRole(BasePermsModel):
         if isinstance(role, enum.Enum):
             return str(role.value).upper()
         return str(role).upper()
+
+    @classmethod
+    def _user_bypasses_perms(cls, user: Any) -> bool:
+        """Role rows keep their own rules: admins never bypass them."""
+        return cls.perms_disabled or not has_request_context()
+
+    def _can_write(self, user: Any) -> bool:
+        """Admins manage plain roles, superadmins manage every role, nobody manages their own elevated role.
+
+        A role is elevated when its name contains 'ADMIN', which covers custom role enums.
+
+        Args:
+            user: The current authenticated user, or None
+        """
+        try:
+            if not user:
+                return False
+
+            role_value = self._role.upper()
+            is_elevated_role = ROLE_SUPERADMIN in role_value or ROLE_ADMIN in role_value
+
+            # An elevated row of the caller would vouch for its own change: user.roles already holds it,
+            # and still does when the same change moves the row to another user.
+            if is_elevated_role and (self.user_id == user.id or self in user.roles):
+                return False
+
+            if user.has_role(ROLE_SUPERADMIN):
+                return True
+
+            return not is_elevated_role and user.has_role(ROLE_ADMIN)
+        except Exception:
+            return False
+
+    def _can_create(self, user: Any) -> bool:
+        """Same rule as _can_write().
+
+        Args:
+            user: The current authenticated user, or None
+        """
+        return self._can_write(user)
+
+    def _can_read(self, user: Any) -> bool:
+        """Whoever may read the user may read their roles.
+
+        Args:
+            user: The current authenticated user, or None
+        """
+        try:
+            # can_read() rather than _can_read(): it applies the admin bypass of the user model
+            return self.user.can_read(user)
+        except Exception:
+            return True
