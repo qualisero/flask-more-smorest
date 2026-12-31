@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.4] - 2026-12-31
+
 ### Security
 
 - An admin can no longer make themselves superadmin through a route on role rows. The write rule of
