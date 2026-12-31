@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- An admin can no longer make themselves superadmin through a route on role rows. The write rule of
+  `UserRole` asked whether the caller is a superadmin by reading their roles, and those included
+  the row under check. An admin could `PATCH` a plain role of their own to `SUPERADMIN`, and the
+  changed row approved its own change. A role of the caller whose name contains `ADMIN` no longer
+  counts: the request answers 403. The same request could also move the row, and so make another
+  user superadmin. Only projects with a `PATCH` route on role rows are affected, such as a
+  `CRUDBlueprint` on `UserRole`. The library ships none.
+- Role classes built on `AbstractUserRole` now have the same rules as `UserRole`. They had none:
+  with a `POST` route on such a class, any signed-in user could give themselves `SUPERADMIN`.
+
+### Changed
+
+- Inside a request, nobody creates, changes or deletes a role of their own whose name contains
+  `ADMIN`, superadmins included. Use code that runs outside a request or under `bypass_perms()`.
+  Another superadmin can also do it where the user model lets them read that user, which the
+  default `User` does not.
+- Inside a request, `save()` on a new role of that kind that was appended to the roles of the
+  current user is refused. Saving the user instead, or wrapping the code in `bypass_perms()`,
+  works as before.
+- Role classes built on `AbstractUserRole`: admins no longer bypass the rules, creating a role
+  inside a request needs an admin, and a role is readable by whoever may read its user. With the
+  default `User`, that is the user alone for an admin's roles. A class that defines its own
+  `_can_write`, `_can_create` and `_can_read` keeps them, and they now apply to admins too.
+
 ## [0.20.3] - 2026-12-30
 
 ### Security

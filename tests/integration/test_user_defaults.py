@@ -8,10 +8,11 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+import sqlalchemy as sa
 from flask import Flask
 from flask_jwt_extended import create_access_token
 
-from flask_more_smorest import Api, db, init_db, init_jwt
+from flask_more_smorest import Api, CRUDBlueprint, db, init_db, init_jwt
 from flask_more_smorest.error import ForbiddenError
 from flask_more_smorest.perms import UserBlueprint, clear_registration, init_fms
 from flask_more_smorest.perms.models.base_roles import BaseRoleEnum
@@ -791,3 +792,64 @@ def test_generated_user_schema_never_returns_the_password(user_client: FlaskClie
         dumped = cast(dict[str, Any], schema.dump(user))
         assert dumped["email"] == "user@example.com"
         assert "password" not in dumped
+
+
+# ============================================================================
+# Role rows over HTTP
+# ============================================================================
+
+
+@pytest.fixture
+def role_client(app: Flask, db_session: None) -> FlaskClient:
+    """Client of an app with a CRUD route on role rows."""
+    blueprint = CRUDBlueprint("role", __name__, model=UserRole, schema=UserRole.Schema, url_prefix="/role/")
+    Api(app).register_blueprint(blueprint)
+    return app.test_client()
+
+
+def _headers(user: Any) -> dict[str, str]:
+    return {"Authorization": f"Bearer {create_access_token(identity=str(user.id))}"}
+
+
+def _stored_roles(user: Any) -> list[str]:
+    db.session.rollback()
+    return sorted(db.session.scalars(sa.select(UserRole._role).where(UserRole.user_id == user.id)))
+
+
+def test_admin_cannot_raise_their_own_role(role_client: FlaskClient) -> None:
+    admin = _create_user_with_role("admin@example.com", BaseRoleEnum.ADMIN)
+    headers = _headers(admin)
+
+    # A plain role for themselves is allowed; the row must not then approve its own change.
+    payload = {"user_id": str(admin.id), "_role": "USER", "domain_id": None}
+    resp = role_client.post("/role/", headers=headers, json=payload)
+    assert resp.status_code == 200
+    url = f"/role/{resp.get_json()['id']}"
+
+    for role in ("SUPERADMIN", "ADMIN"):
+        assert role_client.patch(url, headers=headers, json={"_role": role}).status_code == 403
+    assert _stored_roles(admin) == ["ADMIN", "USER"]
+
+    # Nor may they raise it for another user by moving the row in the same request.
+    friend = _create_user_with_role("friend@example.com")
+    payload = {"_role": "SUPERADMIN", "user_id": str(friend.id)}
+    assert role_client.patch(url, headers=headers, json=payload).status_code == 403
+    assert _stored_roles(friend) == ["USER"]
+
+    # Nor take over a plain row of that user as a raised one.
+    payload = {"_role": "SUPERADMIN", "user_id": str(admin.id)}
+    assert role_client.patch(f"/role/{friend.roles[0].id}", headers=headers, json=payload).status_code == 403
+    assert _stored_roles(admin) == ["ADMIN", "USER"]
+
+
+def test_superadmin_grants_roles_but_cannot_change_their_own(role_client: FlaskClient) -> None:
+    superadmin = _create_user_with_role("super@example.com", BaseRoleEnum.SUPERADMIN)
+    user = _create_user_with_role("user@example.com")
+    headers = _headers(superadmin)
+    own, other = f"/role/{superadmin.roles[0].id}", f"/role/{user.roles[0].id}"
+
+    assert role_client.patch(own, headers=headers, json={"_role": "USER"}).status_code == 403
+    assert role_client.delete(own, headers=headers).status_code == 403
+    assert role_client.patch(other, headers=headers, json={"_role": "ADMIN"}).status_code == 200
+    assert _stored_roles(superadmin) == ["SUPERADMIN"]
+    assert _stored_roles(user) == ["ADMIN"]

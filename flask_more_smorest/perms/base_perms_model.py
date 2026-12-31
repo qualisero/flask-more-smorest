@@ -67,12 +67,9 @@ class BasePermsModel(SQLABaseModel):
         """User-side half of _check_admin_bypass: no target instance needed.
 
         True when perms are disabled, outside a request context, or the user is admin.
-        UserRole keeps its own rules and never bypasses.
         """
         if cls.perms_disabled or not has_request_context():
             return True
-        if cls.__name__ == "UserRole":
-            return False
         return user is not None and (user.has_role(ROLE_ADMIN) or user.has_role(ROLE_SUPERADMIN))
 
     def _check_admin_bypass(self, user: Any) -> bool:

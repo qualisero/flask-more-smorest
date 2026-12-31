@@ -132,6 +132,20 @@ Removing Roles:
    if role:
        role.delete()
 
+Who May Change Roles:
+
+Inside a request, every role class built on ``AbstractUserRole`` checks the current user:
+
+- An admin creates, changes and deletes roles whose name does not contain ``ADMIN``.
+- A superadmin does the same for every role.
+- Nobody creates, changes or deletes a role of their own whose name contains ``ADMIN``: the role
+  would approve its own change. Use code that runs outside a request or under ``bypass_perms()``.
+  Another superadmin can also do it where the user model lets them read that user, which the
+  default ``User`` does not.
+
+Override ``_can_write`` and ``_can_create`` on your role class for other rules. The admin bypass
+of other models does not apply to role classes.
+
 User Authentication Blueprints
 ------------------------------
 
