@@ -144,7 +144,7 @@ class UserOwnershipMixin(HasUserMixin):
        - Use for: Notes, posts, comments
 
     2. **Delegated Permissions** (``__delegate_to_user__ = True``):
-       - Calls ``self.user._can_write(current_user)``
+       - Calls ``_can_write`` of the user that ``user_id`` names
        - Use for: Tokens, settings, API keys
 
     Attributes:
@@ -163,9 +163,15 @@ class UserOwnershipMixin(HasUserMixin):
 
     def _can_write(self, user: Any) -> bool:
         if self.__delegate_to_user__:
+            from ..sqla import db
+            from .user_registry import get_user_model
+
+            # By the current user_id: the `user` relationship is stale after user_id changes.
+            # db.session.get() asks no read permission on the owner.
+            owner = db.session.get(get_user_model(), self.user_id) if self.user_id else None
             # _can_* is this library's permission hook protocol: models override it and
             # related models delegate to each other through it, by design.
-            return self.user._can_write(user)  # pyright: ignore[reportPrivateUsage]
+            return owner is not None and owner._can_write(user)  # pyright: ignore[reportPrivateUsage]
         return bool(user) and self.user_id == user.id
 
     def _can_read(self, user: Any) -> bool:
@@ -185,21 +191,6 @@ class UserOwnershipMixin(HasUserMixin):
     def _can_create(self, user: Any) -> bool:
         if not self.__delegate_to_user__:
             return True
-
-        if self.user_id:
-            from ..sqla import db
-            from .user_registry import get_user_model
-
-            UserModel = get_user_model()
-
-            # Use db.session.get() instead of get_or_404() to avoid permission check
-            # during delegation. We don't need to verify read permission on the owner
-            # user - we only need to delegate the write permission check.
-            owner = db.session.get(UserModel, self.user_id)
-            if not owner:
-                return False
-
-            return owner._can_write(user)  # pyright: ignore[reportPrivateUsage]
 
         return self._can_write(user)
 

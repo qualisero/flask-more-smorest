@@ -8,9 +8,8 @@ from __future__ import annotations
 import enum
 import logging
 import uuid
-from typing import Any, TypeVar, cast
+from typing import TypeVar, cast
 
-import sqlalchemy as sa
 from flask_jwt_extended import current_user as jwt_current_user
 from flask_jwt_extended import exceptions, verify_jwt_in_request
 
@@ -164,47 +163,6 @@ class User(AbstractUser):
         """List user roles as strings."""
         roles = self.roles
         return [r.role for r in roles]
-
-    def _can_read(self, user: AbstractUser | None) -> bool:
-        """Default read permission: users can read their own profile.
-
-        Args:
-            user: The current authenticated user, or None
-        """
-
-        if not user:
-            return False
-        try:
-            return self.id == user.id
-        except Exception:
-            return False
-
-    @classmethod
-    def _readable_filter(cls, user: Any) -> sa.ColumnElement[bool] | None:
-        """Same self-only rule as _can_read above; subclasses overriding _can_read fall back to per-row."""
-        if cls._can_read is not User._can_read:
-            return None
-        if not user:
-            return sa.false()
-        return cls.id == user.id
-
-    def _can_write(self, user: AbstractUser | None) -> bool:
-        """Default write permission: users can edit their own profile.
-
-        Args:
-            user: The current authenticated user, or None
-        """
-        if not user:
-            return False
-
-        try:
-            if self.id == user.id:
-                return True
-            if self.is_admin:
-                return user.is_superadmin
-            return user.is_admin
-        except Exception:
-            return False
 
     def _can_create(self, user: AbstractUser | None) -> bool:
         """Default create permission: admins can create users, or public registration if enabled.

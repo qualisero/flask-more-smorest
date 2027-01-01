@@ -98,7 +98,7 @@ class _FmsDoc(BasePlugin):
             operation["responses"] = {**success, "422": HTTPStatus(422).name, "default": "DEFAULT_ERROR"}
             if rule is not None:
                 public, admin, roles = _view_access(self.app.view_functions[rule.endpoint], method)
-                if admin or roles or not public:
+                if not self.app.config.get("DISABLE_AUTH") and (admin or roles or not public):
                     operation["security"] = [{"bearerAuth": []}]
             if operation.get("operationId", "").startswith("list"):
                 for code, resp in success.items():

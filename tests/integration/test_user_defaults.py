@@ -855,3 +855,14 @@ def test_superadmin_grants_roles_but_cannot_change_their_own(role_client: FlaskC
     assert role_client.patch(other, headers=headers, json={"_role": "ADMIN"}).status_code == 200
     assert _stored_roles(superadmin) == ["SUPERADMIN"]
     assert _stored_roles(user) == ["ADMIN"]
+
+
+def test_admins_read_admin_accounts(user_client: FlaskClient) -> None:
+    admin = _create_user_with_role("admin@example.com", BaseRoleEnum.ADMIN)
+    other = _create_user_with_role("other@example.com", BaseRoleEnum.ADMIN)
+    plain = _create_user_with_role("plain@example.com")
+    url = f"/api/users/{other.id}"
+
+    assert user_client.get(url, headers=_headers(admin)).status_code == 200
+    assert user_client.get(url, headers=_headers(plain)).status_code == 403
+    assert user_client.patch(url, headers=_headers(admin), json={"email": "x@example.com"}).status_code == 403

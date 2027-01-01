@@ -113,3 +113,11 @@ def test_health_not_listed(spec: dict[str, Any]) -> None:
 def test_path_variable_default(spec: dict[str, Any]) -> None:
     assert "/doodads/{open_api_doodad_id}" in spec["paths"]
     assert "/api/users/{user_id}" in spec["paths"]
+
+
+def test_no_bearer_when_auth_disabled(unit_app: Flask) -> None:
+    unit_app.config["DISABLE_AUTH"] = True
+    api = Api(unit_app)
+    api.register_blueprint(UserBlueprint())
+    assert api.spec is not None
+    assert not [op for op in _operations(api.spec.to_dict()).values() if "security" in op]

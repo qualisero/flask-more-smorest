@@ -191,7 +191,7 @@ The easiest way to add authentication is with ``UserBlueprint``:
 This automatically provides:
 
 - ``POST /api/users/login/`` - JWT authentication
-- ``GET /api/users/me/`` - Current user profile
+- ``GET /api/users/me`` - Current user profile
 - Full CRUD endpoints for user management
 
 Enable Public Registration:

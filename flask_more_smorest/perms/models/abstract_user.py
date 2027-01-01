@@ -186,10 +186,9 @@ class AbstractUser(BasePermsModel):
             and not self._should_bypass_perms()
             and (me := self.get_current_user()) is not None
             and me.id == self.id
+            and {n.upper() for n in names} != set(self.role_names)
         ):
-            if {n.upper() for n in names} != set(self.role_names):
-                raise ForbiddenError("Only another admin can change your roles.")
-            names = None  # unchanged: writing could turn a domain role into a global one
+            raise ForbiddenError("Only another admin can change your roles.")
 
         # Only your own password needs the old one; an admin resets another user's without it.
         if (
@@ -281,26 +280,31 @@ class AbstractUser(BasePermsModel):
         return sorted({r.role for r in self.roles})
 
     def set_roles(self, names: list[str]) -> None:
-        """Replace the global roles with `names`; domain-scoped rows are left alone.
+        """Make `role_names` equal `names`, adding and removing global rows only.
 
         Raises:
+            UnprocessableEntity: If a dropped name is held in a domain (nothing changes).
             ForbiddenError: If the caller may not add or remove one of the role rows (nothing changes).
         """
         from ..user_registry import get_role_model
 
         role_cls = get_role_model()
-        wanted = {n.upper() for n in names}
-        kept = [r for r in self.roles if r.domain_id is not None or r.role in wanted]
-        missing = wanted - {r.role for r in kept if r.domain_id is None}
-        added = [role_cls(role=n, domain_id="*") for n in sorted(missing)]
+        old = set(self.role_names)
+        new = {n.upper() for n in names}
+        dropped = old - new
+        for name in sorted(dropped):
+            if any(r.role == name and r.domain_id is not None for r in self.roles):
+                message = f"{name} is a role in a domain and cannot be removed here."
+                raise UnprocessableEntity(fields={"roles": message}, message=message)
+        removed = [r for r in self.roles if r.role in dropped]
+        added = [role_cls(role=n, domain_id="*") for n in sorted(new - old)]
         if not self._should_bypass_perms():
             for row in added:
                 row.user_id = self.id  # so the "nobody for their own elevated role" rule sees the owner
                 row._check_permission("create")
-            for row in self.roles:
-                if row not in kept:
-                    row._check_permission("delete")
-        self.roles = kept + added
+            for row in removed:
+                row._check_permission("delete")
+        self.roles = [r for r in self.roles if r not in removed] + added
 
     def _can_read(self, user: Self | None) -> bool:
         """Default read permission: users can read their own profile.

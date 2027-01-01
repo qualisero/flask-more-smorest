@@ -48,7 +48,7 @@ Testing authenticated endpoints:
 
         # Test authenticated endpoint
         with as_user(client, user):
-            response = client.get("/api/users/me/")
+            response = client.get("/api/users/me")
             assert response.status_code == 200
             assert response.json["email"] == "test@example.com"
 
@@ -102,7 +102,7 @@ As User Context Manager
    .. code-block:: python
 
        with as_user(client, user, additional_claims={"custom_claim": "value"}):
-           response = client.get("/api/users/me/")
+           response = client.get("/api/users/me")
            # Token will include custom_claim
 
 As Admin Context Manager
@@ -179,7 +179,7 @@ Create reusable test fixtures:
     def test_authenticated_endpoint(client, test_user):
         """Test authenticated endpoint with fixture."""
         with as_user(client, test_user):
-            response = client.get("/api/users/me/")
+            response = client.get("/api/users/me")
             assert response.status_code == 200
 
     def test_admin_endpoint(client, test_admin):
@@ -286,7 +286,7 @@ to reset between tests:
         user.save()
 
         with as_user(client, user):
-            response = client.get("/api/users/me/")
+            response = client.get("/api/users/me")
             assert response.status_code == 200
 
 Common Patterns
@@ -335,7 +335,7 @@ Test with additional claims:
 
         # Test endpoint that reads custom claims
         with as_user(client, user, additional_claims={"tenant_id": "12345"}):
-            response = client.get("/api/users/me/")
+            response = client.get("/api/users/me")
             assert response.status_code == 200
             # Endpoint can now access tenant_id from JWT claims
 
@@ -350,13 +350,13 @@ Test multiple requests in one context:
 
         with as_user(client, user):
             # All requests in this block are authenticated
-            response1 = client.get("/api/users/me/")
+            response1 = client.get("/api/users/me")
             assert response1.status_code == 200
 
             response2 = client.get("/api/users/")
             assert response2.status_code == 200
 
-            response3 = client.patch("/api/users/me/", json={"email": "new@example.com"})
+            response3 = client.patch("/api/users/me", json={"email": "new@example.com"})
             assert response3.status_code == 200
 
 .. seealso::

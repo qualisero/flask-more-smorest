@@ -18,6 +18,10 @@ the full list.
   own password, and tokens without `exp` are refused.
 - Roles: nobody changes their own roles or disables or deletes their own account, and role changes
   are checked against the rules of the role rows.
+- `set_roles()` leaves `role_names` equal to the given names and changes global rows only; dropping
+  a name held in a domain raises a 422.
+- Only admins create domains.
+- With the default `User` model, an admin can read the account of another admin (it was 403).
 - Data access: `delete()` only marks a soft-delete record, and overrides of `get_by`, `save`,
   `update` and `delete` must accept `session=`.
 - Schemas: separate Read, Create and Update bodies; relationships only where

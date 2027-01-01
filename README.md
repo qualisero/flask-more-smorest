@@ -159,13 +159,13 @@ init_fms(
 )
 
 # Instant login and profile endpoints
-user_bp = UserBlueprint(register=False)  # Creates /api/users/login/ and /api/users/me/
+user_bp = UserBlueprint(register=False)  # Creates /api/users/login/ and /api/users/me
 api.register_blueprint(user_bp)
 ```
 
 This provides:
 - `POST /api/users/login/` - JWT authentication
-- `GET /api/users/me/` - Current user profile
+- `GET /api/users/me` - Current user profile
 - Full CRUD for user management
 - Role-based permissions
 
@@ -181,8 +181,6 @@ from flask_more_smorest.sqla import db
 from sqlalchemy.orm import Mapped, mapped_column
 
 class Employee(AbstractUser):
-    email: Mapped[str] = mapped_column(db.String(128), unique=True, nullable=False)
-    password: Mapped[bytes | None] = mapped_column(db.LargeBinary(128), nullable=True)
     is_enabled: Mapped[bool] = mapped_column(db.Boolean(), default=True)
     employee_id: Mapped[str] = mapped_column(db.String(32), unique=True)
     department: Mapped[str] = mapped_column(db.String(100))
@@ -323,7 +321,7 @@ with User.bypass_perms():
 
 # Test authenticated endpoint
 with as_user(client, user):
-    response = client.get("/api/users/me/")
+    response = client.get("/api/users/me")
     assert response.status_code == 200
 
 # Test admin endpoint

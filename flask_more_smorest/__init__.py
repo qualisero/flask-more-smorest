@@ -50,7 +50,7 @@ User Authentication Example:
     ...     schema=Employee.Schema
     ... )
     >>> api.register_blueprint(auth_bp)
-    >>> # Provides: POST /api/users/login/, GET /api/users/me/, and full CRUD
+    >>> # Provides: POST /api/users/login/, GET /api/users/me, and full CRUD
 """
 
 import logging

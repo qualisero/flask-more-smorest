@@ -59,6 +59,29 @@ On SQLite, make the column changes inside ``op.batch_alter_table``.
       # PostgreSQL
       op.alter_column(t, "created_at", server_default=sa.text("CURRENT_TIMESTAMP"))
 
+   On PostgreSQL, also turn the other datetime columns into ``timestamptz``: ``expires_at`` and
+   ``revoked_at`` of ``token``, ``last_login_at`` and ``email_verified_at`` of ``users``, and any
+   ``deleted_at``:
+
+   .. code-block:: python
+
+      for t, c in [
+          ("token", "expires_at"),
+          ("token", "revoked_at"),
+          ("users", "last_login_at"),
+          ("users", "email_verified_at"),
+      ]:
+          op.alter_column(
+              t,
+              c,
+              type_=sa.DateTime(timezone=True),
+              existing_type=sa.DateTime(),
+              existing_nullable=True,
+              postgresql_using=f"{c} AT TIME ZONE 'UTC'",
+          )
+
+   .. code-block:: python
+
       # MySQL and MariaDB
       op.alter_column(
           t,
@@ -122,6 +145,7 @@ Tables and columns
 - A user has at most one role row per ``role`` and ``domain_id``.
 - Domain names are unique.
 - Server-side timestamp defaults are UTC. Datetime columns are ``DATETIME(6)`` on MySQL and MariaDB.
+- Datetime columns are timestamptz on PostgreSQL.
 
 Passwords, login and tokens
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -144,7 +168,9 @@ Roles and accounts
 - Nobody changes their own roles, enables or disables their own account, or deletes their own
   account through the user methods or routes.
 - ``set_roles()``, and so ``roles`` in a user body, is checked against the create and delete rules
-  of each role row. It changes global rows only.
+  of each role row. It changes global rows only; dropping a name held in a domain gives a 422.
+- Only admins create domains.
+- With the default ``User`` model, an admin can read the account of another admin (it was 403).
 
 Sessions and soft delete
 ~~~~~~~~~~~~~~~~~~~~~~~~

@@ -1,4 +1,4 @@
-flask\_more\_smorest.sqla.schema
+﻿flask\_more\_smorest.sqla.schema
 ================================
 
 .. automodule:: flask_more_smorest.sqla.schema
@@ -9,6 +9,7 @@ flask\_more\_smorest.sqla.schema
    .. autosummary::
    
       create_model_schema
+      crud_schemas
    
    .. rubric:: Classes
 
@@ -16,4 +17,9 @@ flask\_more\_smorest.sqla.schema
    
       BaseModelConverter
       BaseSchema
+      BaseSchemaOpts
+      DropReadOnly
+      ReadableNested
+      SafeStr
+      SchemaExcludeConverter
    

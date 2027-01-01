@@ -57,6 +57,14 @@ class AbstractDomain(BasePermsModel):
     display_name: Mapped[str] = mapped_column(sa.String(255), nullable=False)
     active: Mapped[bool] = mapped_column(sa.Boolean(), default=True, nullable=False)
 
+    def _can_create(self, user: Any) -> bool:
+        """Only admins create domains.
+
+        Args:
+            user: The current authenticated user, or None
+        """
+        return user is not None and user.is_admin
+
 
 class AbstractUserRole(BasePermsModel):
     """Abstract UserRole model with domain scoping for multi-domain applications.

@@ -75,7 +75,7 @@ def as_user(client: FlaskClient, user: Any, additional_claims: dict[str, Any] | 
 
             # Test authenticated endpoint
             with as_user(client, user):
-                response = client.get("/api/users/me/")
+                response = client.get("/api/users/me")
                 assert response.status_code == 200
                 assert response.json["email"] == "test@example.com"
 
@@ -84,7 +84,7 @@ def as_user(client: FlaskClient, user: Any, additional_claims: dict[str, Any] | 
     .. code-block:: python
 
         with as_user(client, user.id, additional_claims={"custom_claim": "value"}):
-            response = client.get("/api/users/me/")
+            response = client.get("/api/users/me")
             # Token will include custom_claim
 
     Note:

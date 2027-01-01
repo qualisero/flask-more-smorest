@@ -88,7 +88,7 @@ def test_set_roles_keeps_domain_rows(client: FlaskClient, unit_app: Flask) -> No
         db.session.flush()
         db.session.add(defaults_module.UserRole(user_id=user_id, role="a", domain_id=domain.id))
         db.session.commit()
-        _get(user_id).set_roles(["b"])
+        _get(user_id).set_roles(["a", "b"])
         db.session.commit()
         assert _rows(user_id) == ["A", "B"]
         rows = db.session.scalars(db.select(defaults_module.UserRole).filter_by(user_id=user_id))
