@@ -29,7 +29,8 @@ the full list.
   longer show or accept the stored `token` of a token model.
 - Errors: validation errors are problem+json with `errors`, and error texts changed.
 - `is_writable` of a permission model is what `can_write()` answers for the current user.
-- A non-admin cannot create an owned record with another user's `user_id` (403).
+- A caller that is not an admin, or has no login, cannot create an owned record with another user's
+  `user_id` (403); override `_can_create` to allow it.
 - Framework errors (404, 405, ...) and `abort()` answer problem+json, without `code`.
 - `UserCreate` and `UserUpdate` refuse a malformed `email` (422).
 - Routes: `POST` answers 201, `max_page_size` is 100, the health body has no `version`, and

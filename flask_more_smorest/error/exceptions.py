@@ -379,6 +379,12 @@ class UnauthorizedError(ApiException):
     INCLUDE_TRACEBACK = False
     HTTP_STATUS_CODE = HTTPStatus.UNAUTHORIZED
 
+    def make_error_response(self) -> "Response":
+        """Add the Bearer challenge to the Problem Details response."""
+        response = super().make_error_response()
+        response.headers["WWW-Authenticate"] = "Bearer"
+        return response
+
 
 class BadRequestError(ApiException):
     """400 Bad Request error."""

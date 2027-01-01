@@ -1,4 +1,4 @@
-flask\_more\_smorest.error.error\_handlers
+﻿flask\_more\_smorest.error.error\_handlers
 ==========================================
 
 .. automodule:: flask_more_smorest.error.error_handlers
@@ -13,6 +13,7 @@ flask\_more\_smorest.error.error\_handlers
       handle_db_exception
       handle_generic_exception
       handle_integrity_error
+      http_problem
       server_error_handler
       unauthorized_handler
    

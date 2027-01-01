@@ -89,7 +89,11 @@ class BasePermsModel(SQLABaseModel):
 
     @property
     def is_writable(self) -> bool:
-        """What can_write() answers for the current user; True outside a request."""
+        """What can_write() answers for the current user; True outside a request.
+
+        ``_can_read``, ``_can_write`` and ``_can_create`` rules must return False and never raise:
+        a ``ForbiddenError`` raised by a rule rolls the session back once per listed row.
+        """
         if not has_request_context():
             return True
         try:

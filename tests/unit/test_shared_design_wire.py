@@ -10,9 +10,12 @@ from flask_jwt_extended import create_access_token
 from flask_smorest import Blueprint
 from flask_smorest import abort as smorest_abort
 from sqlalchemy.orm import Mapped, mapped_column
+from werkzeug.datastructures import WWWAuthenticate
+from werkzeug.exceptions import Unauthorized
 
 from flask_more_smorest import Api, UserBlueprint, db
 from flask_more_smorest.crud.crud_blueprint import CRUDBlueprint
+from flask_more_smorest.error.error_handlers import http_problem
 from flask_more_smorest.perms import BasePermsModel, UserOwnershipMixin
 from flask_more_smorest.perms.models import defaults as defaults_module
 from flask_more_smorest.perms.perms_blueprint import PermsBlueprintMixin
@@ -146,7 +149,15 @@ def test_email_pattern(client: FlaskClient, unit_app: Flask) -> None:
             assert "email" in resp.get_json()["errors"]["json"]
     login = client.post("/api/users/login/", json={"email": "not-an-email", "password": "secret"})
     assert login.status_code == 401
+    assert login.headers["WWW-Authenticate"] == "Bearer"
     schemas = client.application.extensions["flask-smorest"]["apis"][""]["ext_obj"].spec.to_dict()["components"]
     pattern = r"^[^@\s]+@[^@\s]+$"
     for name, expected in (("UserCreate", pattern), ("UserUpdate", pattern), ("UserLogin", None), ("UserRead", None)):
         assert schemas["schemas"][name]["properties"]["email"].get("pattern") == expected
+
+
+def test_repeated_headers_are_kept(unit_app: Flask) -> None:
+    error = Unauthorized(www_authenticate=[WWWAuthenticate("basic", {"realm": "x"}), WWWAuthenticate("bearer")])
+    with unit_app.test_request_context():
+        headers = http_problem(error)[2]
+    assert [v.split()[0] for v in headers.getlist("WWW-Authenticate")] == ["Basic", "Bearer"]

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from flask import make_response, request
 from sqlalchemy.exc import DatabaseError, DataError, IntegrityError
+from werkzeug.datastructures import Headers
 from werkzeug.exceptions import HTTPException
 
 from .exceptions import (
@@ -53,7 +54,7 @@ def _own_description(e: Exception) -> str | None:
     return e.description if e.description != type(e).description else None
 
 
-def http_problem(e: HTTPException) -> tuple[dict[str, Any], int, dict[str, str]]:
+def http_problem(e: HTTPException) -> tuple[dict[str, Any], int, Headers]:
     """Problem body, status and headers of an HTTP error raised by the framework or abort()."""
     status = e.code or 500
     data: dict[str, Any] = getattr(e, "data", None) or {}
@@ -67,7 +68,9 @@ def http_problem(e: HTTPException) -> tuple[dict[str, Any], int, dict[str, str]]
     }
     if "errors" in data:
         body["errors"] = data["errors"]
-    headers = {**dict(e.get_headers()), **(data.get("headers") or {}), "Content-Type": "application/problem+json"}
+    headers = Headers(e.get_headers())  # a dict would drop repeated headers
+    headers.update(data.get("headers") or {})
+    headers.set("Content-Type", "application/problem+json")
     return body, status, headers
 
 
