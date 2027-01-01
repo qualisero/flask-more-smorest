@@ -27,8 +27,16 @@ class RoleNames(fields.List[str]):
         return super().get_value(obj, "role_names", *args, **kwargs)
 
 
+_EMAIL_CHECKS = (
+    validate.Regexp(r"^[^@\s]+@[^@\s]+$", error="Not a valid email address."),
+    validate.ContainsNoneOf("\n"),  # `$` also matches before a final newline
+)
+
+
 class UserSchema(BaseUserSchema):
     """Public user schema - extends auto-generated schema."""
+
+    check_email_pattern = True
 
     password = fields.Str(required=True, load_only=True, validate=[validate.Length(min=1), validate_password_length])
     old_password = fields.Str(
@@ -39,10 +47,16 @@ class UserSchema(BaseUserSchema):
     is_admin = fields.Bool(dump_only=True)
     is_superadmin = fields.Bool(dump_only=True)
 
+    def on_bind_field(self, field_name: str, field_obj: fields.Field[Any]) -> None:
+        super().on_bind_field(field_name, field_obj)
+        if field_name == "email" and self.check_email_pattern:
+            field_obj.validators = [*field_obj.validators, *_EMAIL_CHECKS]
+
 
 class UserLoginSchema(UserSchema):
     """Schema for user login."""
 
+    check_email_pattern = False  # a stored address must still be able to log in
     domain = fields.Str(required=False, load_default=None)
 
     class Meta:

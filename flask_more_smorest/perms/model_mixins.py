@@ -189,10 +189,14 @@ class UserOwnershipMixin(HasUserMixin):
         return cls.user_id == user.id
 
     def _can_create(self, user: Any) -> bool:
-        if not self.__delegate_to_user__:
-            return True
-
-        return self._can_write(user)
+        if self.__delegate_to_user__:
+            return self._can_write(user)
+        # The relationship wins over user_id at flush, so both must name the current user.
+        related: Any = self.user  # typed non-optional, but None until set
+        if related is not None and (user is None or related.id != user.id):
+            return False
+        # No user_id: the column default gives the current user.
+        return self.user_id is None or (user is not None and self.user_id == user.id)
 
 
 # Commonly used mixins for extending User models

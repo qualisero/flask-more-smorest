@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import enum
+from datetime import date
+from decimal import Decimal
 from functools import cache
 from typing import Any
 
@@ -122,3 +125,62 @@ def test_documented_schemas(unit_app: Flask) -> None:
         for p in users
         if "writeOnly" in p["schema"] or (p["name"] == "is_enabled" and "default" in p["schema"])
     ]
+
+
+class ParityKind(enum.Enum):
+    SOFT = "soft"
+    HARD = "hard"
+
+
+@cache
+def _priced_model() -> type[BaseModel]:
+    class ParityPriced(BaseModel):
+        __tablename__ = "parity_priced"
+
+        price: Mapped[Decimal | None] = mapped_column(db.Numeric(10, 2))
+        kind: Mapped[ParityKind] = mapped_column(db.Enum(ParityKind), default=ParityKind.SOFT)
+        born: Mapped[date | None] = mapped_column(db.Date)
+        stock: Mapped[int] = mapped_column(default=0)
+
+    return ParityPriced
+
+
+def _priced_spec(app: Flask) -> dict[str, Any]:
+    del app.config["OPENAPI_VERSION"]
+    Priced = _priced_model()
+    api = Api(app)
+    api.register_blueprint(CRUDBlueprint("priced", __name__, model=Priced, schema=Priced.Schema, url_prefix="/priced/"))
+    spec: dict[str, Any] = api.spec.to_dict()
+    return spec
+
+
+def test_documented_decimal_types(unit_app: Flask) -> None:
+    spec = _priced_spec(unit_app)
+    schemas = spec["components"]["schemas"]
+    assert schemas["ParityPricedRead"]["properties"]["price"]["type"] == ["string", "null"]
+    for name in ("ParityPricedCreate", "ParityPricedUpdate"):
+        price = schemas[name]["properties"]["price"]
+        assert price["anyOf"] == [{"type": "number"}, {"type": "string"}, {"type": "null"}], name
+        assert "type" not in price
+    params = {p["name"]: p["schema"] for p in spec["paths"]["/priced/"]["get"]["parameters"]}
+    assert params["price__min"]["type"] == params["price__max"]["type"] == "number"
+
+
+def test_documented_filters_are_not_nullable(unit_app: Flask) -> None:
+    params = _priced_spec(unit_app)["paths"]["/priced/"]["get"]["parameters"]
+    schemas = {p["name"]: p["schema"] for p in params}
+    assert {"price__min", "born__from", "born__to", "kind__in"} <= set(schemas)
+    for name, schema in schemas.items():
+        for node in (schema, schema.get("items", {})):
+            assert "null" not in str(node.get("type")), name
+            assert not {"nullable", "writeOnly"} & set(node), name
+            assert node.get("default", 0) is not None, name
+
+
+def test_documented_create_defaults(unit_app: Flask) -> None:
+    schemas = _priced_spec(unit_app)["components"]["schemas"]
+    create = schemas["ParityPricedCreate"]["properties"]
+    assert (create["stock"]["default"], create["kind"]["default"]) == (0, "SOFT")
+    assert not [n for n in ("born", "price") if "default" in create[n]]
+    for name in ("ParityPricedRead", "ParityPricedUpdate"):
+        assert not [k for k, v in schemas[name]["properties"].items() if "default" in v], name

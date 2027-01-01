@@ -25,7 +25,7 @@ from flask_smorest.utils import prepare_response
 from marshmallow import Schema
 from werkzeug.exceptions import HTTPException
 
-from ..error.error_handlers import RequestHandlers
+from ..error.error_handlers import RequestHandlers, http_problem
 from ..error.exceptions import (
     BadRequestError,
     ForbiddenError,
@@ -106,10 +106,34 @@ class _FmsDoc(BasePlugin):
                         resp.setdefault("headers", {})["X-Pagination"] = "X-Pagination"
 
 
-def _drop_write_only(converter: Any, field: Any, *, ret: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
-    # Filter fields are load_only, and `writeOnly` means nothing on a query parameter.
+def _clean_query_param(converter: Any, field: Any, *, ret: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    # A query string cannot send null, and `writeOnly` (filters are load_only) means nothing there.
     if ret.get("in") == "query":
-        ret.get("schema", {}).pop("writeOnly", None)
+        schema = ret.get("schema", {})
+        for node in (schema, schema.get("items", {})):
+            node.pop("writeOnly", None)
+            node.pop("nullable", None)
+            if isinstance(types := node.get("type"), list):
+                kept = [t for t in types if t != "null"]
+                node["type"] = kept[0] if len(kept) == 1 else kept
+            if "enum" in node:
+                node["enum"] = [v for v in node["enum"] if v is not None]
+            if node.get("default", ...) is None:
+                del node["default"]
+    return {}
+
+
+def _decimal_type(converter: Any, field: Any, *, ret: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    side = field.metadata.get("decimal_side")
+    if side == "read":
+        types = ret.get("type")
+        ret["type"] = ["string", "null"] if isinstance(types, list) else "string"
+    elif side == "write":
+        types = ret.pop("type", None)
+        nullable = {"nullable": True} if ret.pop("nullable", False) else {}  # OpenAPI 3.0
+        ret["anyOf"] = [{"type": "number", **nullable}, {"type": "string", **nullable}]
+        if isinstance(types, list):
+            ret["anyOf"].append({"type": "null"})
     return {}
 
 
@@ -172,7 +196,8 @@ class Api(ApiOrig):
         # flask-smorest's own response-only schema: correct it in the document.
         self.spec.components.schemas["PaginationMetadata"].pop("additionalProperties", None)
         self.ma_plugin.converter.add_attribute_function(_drop_null_default)
-        self.ma_plugin.converter.add_parameter_attribute_function(_drop_write_only)
+        self.ma_plugin.converter.add_attribute_function(_decimal_type)
+        self.ma_plugin.converter.add_parameter_attribute_function(_clean_query_param)
 
     def _register_responses(self) -> None:
         """Register the default responses as problem+json."""
@@ -186,10 +211,10 @@ class Api(ApiOrig):
             self.spec.components.response(name, response, lazy=True)
 
     def handle_http_exception(self, error: HTTPException) -> tuple[Any, int | None, Any]:
-        """Send schema validation errors (webargs) as problem+json; leave other HTTP errors to flask-smorest."""
+        """Send every HTTP error, schema validation errors (webargs) included, as problem+json."""
         data: dict[str, Any] = getattr(error, "data", None) or {}
         if "messages" not in data:
-            return super().handle_http_exception(error)
+            return http_problem(error)
         status = error.code or 422
         cls = BadRequestError if status == 400 else UnprocessableEntity
         body: dict[str, Any] = {

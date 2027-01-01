@@ -87,6 +87,16 @@ class BasePermsModel(SQLABaseModel):
         """True if the class is switched off or a bypass_perms block of it or a parent is open here."""
         return cls.perms_disabled or any(issubclass(cls, c) for c in _bypassed.get())
 
+    @property
+    def is_writable(self) -> bool:
+        """What can_write() answers for the current user; True outside a request."""
+        if not has_request_context():
+            return True
+        try:
+            return self.can_write()
+        except Exception:  # a flag in a dump must not fail the response
+            return False
+
     def _should_bypass_perms(self) -> bool:
         # self.perms_disabled: a single record can be switched off too.
         return self.perms_disabled or self._perms_bypassed() or not has_request_context()

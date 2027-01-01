@@ -172,6 +172,14 @@ Roles and accounts
 - Only admins create domains.
 - With the default ``User`` model, an admin can read the account of another admin (it was 403).
 
+Wire format
+~~~~~~~~~~~
+
+- ``is_writable`` of a permission model is what ``can_write()`` answers for the current user.
+- A non-admin cannot create an owned record with another user's ``user_id`` (403).
+- Framework errors and ``abort()`` answer problem+json, without ``code``.
+- ``UserCreate`` and ``UserUpdate`` refuse a malformed ``email`` (422).
+
 Sessions and soft delete
 ~~~~~~~~~~~~~~~~~~~~~~~~
 

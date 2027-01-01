@@ -6,13 +6,23 @@ for registering error handlers with Flask applications.
 
 import contextlib
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from flask import make_response, request
 from sqlalchemy.exc import DatabaseError, DataError, IntegrityError
 from werkzeug.exceptions import HTTPException
 
-from .exceptions import ApiException, DBError, ForbiddenError, UnprocessableEntity
+from .exceptions import (
+    ApiException,
+    BadRequestError,
+    ConflictError,
+    DBError,
+    ForbiddenError,
+    NotFoundError,
+    UnauthorizedError,
+    UnprocessableEntity,
+    get_error_type_uri,
+)
 from .exceptions import InternalServerError as ApiInternalServerError
 from .exceptions import _is_debug_mode as _is_debug_mode  # pyright: ignore[reportPrivateUsage]
 from .integrity import GENERIC_DB_ERROR_MESSAGE, parse_integrity_error, to_api_exception
@@ -21,6 +31,44 @@ if TYPE_CHECKING:
     from flask import Flask, Response
 
 logger = logging.getLogger(__name__)
+
+_STATUS_CLASSES: dict[int, type[ApiException]] = {
+    400: BadRequestError,
+    401: UnauthorizedError,
+    403: ForbiddenError,
+    404: NotFoundError,
+    409: ConflictError,
+    422: UnprocessableEntity,
+}
+
+
+def _own_description(e: Exception) -> str | None:
+    """The text the project gave to abort(), if any."""
+    if not isinstance(e, HTTPException):
+        return None
+    data: dict[str, Any] = getattr(e, "data", None) or {}
+    given = data.get("message") or data.get("description")
+    if given:
+        return str(given)
+    return e.description if e.description != type(e).description else None
+
+
+def http_problem(e: HTTPException) -> tuple[dict[str, Any], int, dict[str, str]]:
+    """Problem body, status and headers of an HTTP error raised by the framework or abort()."""
+    status = e.code or 500
+    data: dict[str, Any] = getattr(e, "data", None) or {}
+    cls = _STATUS_CLASSES.get(status)
+    body: dict[str, Any] = {
+        "type": get_error_type_uri(cls.error_code()) if cls else "about:blank",
+        "title": cls.TITLE if cls else e.name,
+        "status": status,
+        "detail": _own_description(e) or f"{e.name}.",
+        "instance": request.path,
+    }
+    if "errors" in data:
+        body["errors"] = data["errors"]
+    headers = {**dict(e.get_headers()), **(data.get("headers") or {}), "Content-Type": "application/problem+json"}
+    return body, status, headers
 
 
 def server_error_handler(e: Exception) -> "Response":
@@ -59,7 +107,7 @@ def unauthorized_handler(
     Returns:
         Flask Response with error details
     """
-    exc = ForbiddenError()
+    exc = ForbiddenError(_own_description(e))
     return exc.make_error_response()
 
 

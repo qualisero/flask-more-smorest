@@ -39,7 +39,7 @@ def _clone_field(field: ma.fields.Field[Any]) -> ma.fields.Field[Any]:
     # Filtering by an arbitrary value is always safe — it simply matches
     # nothing. Type coercion (the field class itself) still applies.
     new_field.validators = []
-    new_field.metadata = {k: v for k, v in new_field.metadata.items() if k != "default"}
+    new_field.metadata = {k: v for k, v in new_field.metadata.items() if k not in ("default", "decimal_side")}
     return new_field
 
 

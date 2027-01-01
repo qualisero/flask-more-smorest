@@ -6,8 +6,10 @@ view_args injection and schema generation utilities.
 
 from __future__ import annotations
 
+import enum
 import functools
 from collections.abc import Mapping
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import sqlalchemy as sa
@@ -263,6 +265,32 @@ def _require(schema: Schema, field_name: str, field_obj: Any) -> None:
     field_obj.required = True
     field_obj.validators = []  # a Read schema never loads: keep input limits out of the document
     _drop_doc_default(field_obj)
+    _mark_decimal(field_obj, "read")
+
+
+def _mark_decimal(field_obj: Any, side: str) -> None:
+    # Read by the OpenAPI converter of `Api`: a Decimal is sent as a string and accepted as number or string.
+    if isinstance(field_obj, fields.Decimal):
+        field_obj.metadata = {**field_obj.metadata, "decimal_side": side}
+
+
+def _document_create(schema: Schema, field_name: str, field_obj: Any) -> None:
+    """Document the scalar column default; the column itself still applies it."""
+    _mark_decimal(field_obj, "write")
+    model = getattr(getattr(schema, "opts", None), "model", None)
+    if model is None:
+        return
+    column = sa.inspect(model).columns.get(field_obj.attribute or field_name)
+    default = getattr(column, "default", None)
+    if default is None or not default.is_scalar:
+        return
+    value = default.arg
+    if isinstance(value, enum.Enum):
+        value = value.name
+    elif isinstance(value, Decimal):
+        value = str(value)
+    if isinstance(value, str | int | float):
+        field_obj.metadata = {"default": value, **field_obj.metadata}
 
 
 def _optional(schema: Schema, field_name: str, field_obj: Any) -> None:
@@ -302,6 +330,7 @@ def crud_schemas(base: type[Schema]) -> tuple[type[Schema], type[Schema], type[S
         f"{stem}CreateSchema",
         (DropReadOnly, base),
         {"exclude": (*excluded, *read_only, *update_only)},
+        _document_create,
         # A name both read-only and write-only is not in Read: it stays unknown and is refused.
         read_only_keys=frozenset(f.data_key or n for n, f in declared.items() if f.dump_only and not f.load_only),
     )
