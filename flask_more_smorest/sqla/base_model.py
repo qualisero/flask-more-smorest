@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Self, cast
 
 import sqlalchemy as sa
 from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import (
     DeclarativeMeta,
     Mapped,
@@ -444,12 +445,24 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
             **kwargs: Field names and values to update
 
         Raises:
-            AttributeError: If a name is neither a mapped attribute nor a property with a setter
+            AttributeError: If a name is neither a mapped attribute nor a property with a setter (nothing is set)
             ForbiddenError: If user doesn't have permission to modify
 
         Example:
             >>> user.update(email='new@example.com', is_active=False)
         """
+
+        # All names first: a refused one must leave the object unchanged.
+        descriptors = sa.inspect(type(self)).all_orm_descriptors
+        for key in kwargs:
+            attr = inspect.getattr_static(type(self), key, None)
+            if key in descriptors:
+                descriptor = descriptors[key]
+                settable = not isinstance(descriptor, hybrid_property) or descriptor.fset is not None
+            else:
+                settable = isinstance(attr, property) and attr.fset is not None
+            if not settable:
+                raise AttributeError(f"{self.__class__.__name__} has no attribute {key}")
 
         # NOTE: query version doesn't work with relationships:
         # stmt = sa.update(self.__class__).where(self.__class__.id == self.id).values(**kwargs)
@@ -462,16 +475,12 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
         mapper = class_mapper(self.__class__)
 
         for key, val in kwargs.items():
-            attr = inspect.getattr_static(type(self), key, None)
-            if key in sa.inspect(type(self)).all_orm_descriptors or (isinstance(attr, property) and attr.fset):
-                # use class to check for relationships:
-                if key in mapper.relationships and mapper.relationships[key].uselist:
-                    # Clean up relationships first:
-                    setattr(self, key, [])
-                    (session or db.session).flush()
-                setattr(self, key, val)
-            else:
-                raise AttributeError(f"{self.__class__.__name__} has no attribute {key}")
+            # use class to check for relationships:
+            if key in mapper.relationships and mapper.relationships[key].uselist:
+                # Clean up relationships first:
+                setattr(self, key, [])
+                (session or db.session).flush()
+            setattr(self, key, val)
         self.save(commit=commit, session=session)
 
     def delete(self, commit: bool = True, *, session: Session | None = None) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from typing import ClassVar
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
@@ -47,6 +48,7 @@ class AbstractToken(UserOwnershipMixin, BasePermsModel):
     __table_args__ = {"extend_existing": True}  # noqa: RUF012
     __delegate_to_user__ = True  # Delegate permission checks to user
     __user_backref_name__ = "tokens"  # Backref on User model
+    __schema_exclude__: ClassVar[tuple[str, ...]] = ("token",)
 
     token: Mapped[str] = mapped_column(sa.String(1024), nullable=False)
     description: Mapped[str | None] = mapped_column(sa.String(64), nullable=True)

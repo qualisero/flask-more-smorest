@@ -66,7 +66,7 @@ class AbstractUser(BasePermsModel):
     __abstract__ = True  # No table is created
     __tablename__ = "users"
     __table_args__ = {"extend_existing": True}  # noqa: RUF012
-    __write_only_fields__: ClassVar[tuple[str, ...]] = ("password_hash",)
+    __schema_exclude__: ClassVar[tuple[str, ...]] = ("password_hash",)
 
     email: Mapped[str] = mapped_column(sa.String(255), unique=True, nullable=False)
     password_hash: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)

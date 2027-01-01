@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import sqlalchemy as sa
 from flask import request
-from marshmallow import Schema, ValidationError, fields, missing, pre_load
+from marshmallow import EXCLUDE, Schema, ValidationError, fields, missing, pre_load
 from marshmallow_sqlalchemy import ModelConverter, SQLAlchemyAutoSchema, SQLAlchemyAutoSchemaOpts
 
 if TYPE_CHECKING:
@@ -32,11 +32,11 @@ class SafeStr(fields.String):
         return result
 
 
-class WriteOnlyConverter(ModelConverter):
-    """Neither accept nor return the columns a model names in ``__write_only_fields__``."""
+class SchemaExcludeConverter(ModelConverter):
+    """Neither accept nor return the columns a model names in ``__schema_exclude__``."""
 
     def property2field(self, prop: Any, **kwargs: Any) -> Any:
-        if prop.key in getattr(prop.parent.class_, "__write_only_fields__", ()):
+        if prop.key in getattr(prop.parent.class_, "__schema_exclude__", ()):
             # Both: never dumped, and a client cannot set it (a sent hash would skip the old-password rule).
             kwargs.setdefault("load_only", True)
             kwargs.setdefault("dump_only", True)
@@ -44,11 +44,11 @@ class WriteOnlyConverter(ModelConverter):
 
 
 class BaseSchemaOpts(SQLAlchemyAutoSchemaOpts):
-    """Use WriteOnlyConverter in schemas whose own ``class Meta`` names no converter."""
+    """Use SchemaExcludeConverter in schemas whose own ``class Meta`` names no converter."""
 
     def __init__(self, meta: Any, *args: Any, **kwargs: Any) -> None:
         super().__init__(meta, *args, **kwargs)
-        self.model_converter = getattr(meta, "model_converter", WriteOnlyConverter)
+        self.model_converter = getattr(meta, "model_converter", SchemaExcludeConverter)
 
 
 class BaseSchema(SQLAlchemyAutoSchema[Any]):
@@ -108,7 +108,7 @@ class BaseSchema(SQLAlchemyAutoSchema[Any]):
         return data
 
 
-class BaseModelConverter(WriteOnlyConverter):
+class BaseModelConverter(SchemaExcludeConverter):
     """Model converter for SQLAlchemy models with enhanced relationship handling.
 
     This converter extends marshmallow_sqlalchemy's ModelConverter to provide
@@ -170,6 +170,12 @@ class ReadableNested(fields.Nested):
         return super()._serialize(nested_obj, attr, obj, **kwargs)
 
 
+def _server_set_names(model_cls: type) -> list[str]:
+    """Server-set columns the library defines: a project's own column of the same name stays writable."""
+    library = [c for c in model_cls.__mro__ if c.__module__.startswith("flask_more_smorest.")]
+    return [n for n in ("deleted_at", "last_login_at", "email_verified_at") if any(n in vars(c) for c in library)]
+
+
 def _column_schema(model_cls: type, db_session: Any, attrs: dict[str, Any]) -> type[BaseSchema]:
     """Auto schema of the model's columns, plus the fields in `attrs`."""
     meta = {
@@ -179,7 +185,7 @@ def _column_schema(model_cls: type, db_session: Any, attrs: dict[str, Any]) -> t
         "load_instance": True,
         "sqla_session": db_session,
         "model_converter": BaseModelConverter,
-        "dump_only": ("id", "created_at", "updated_at", "deleted_at", "last_login_at", "email_verified_at"),
+        "dump_only": ("id", "created_at", "updated_at", *_server_set_names(model_cls)),
     }
     return type(f"{model_cls.__name__}AutoSchema", (BaseSchema,), {**attrs, "Meta": type("Meta", (object,), meta)})
 
@@ -248,13 +254,21 @@ class DropReadOnly:
         return {k: v for k, v in data.items() if k not in self.read_only_keys}
 
 
+def _drop_doc_default(field_obj: Any) -> None:
+    # A `default` in the metadata documents what a create stores: wrong on Read and Update.
+    field_obj.metadata = {k: v for k, v in field_obj.metadata.items() if k != "default"}
+
+
 def _require(schema: Schema, field_name: str, field_obj: Any) -> None:
     field_obj.required = True
+    field_obj.validators = []  # a Read schema never loads: keep input limits out of the document
+    _drop_doc_default(field_obj)
 
 
 def _optional(schema: Schema, field_name: str, field_obj: Any) -> None:
     field_obj.required = False
     field_obj.load_default = missing  # a default would overwrite the stored value on PATCH
+    _drop_doc_default(field_obj)
 
 
 def _derive(name: str, bases: tuple[type, ...], meta: dict[str, Any], hook: Any = None, **attrs: Any) -> type[Schema]:
@@ -281,7 +295,9 @@ def crud_schemas(base: type[Schema]) -> tuple[type[Schema], type[Schema], type[S
     read_only = tuple(n for n, f in declared.items() if f.dump_only)
     update_only = tuple(n for n, f in declared.items() if f.metadata.get("update_only"))
 
-    read = _derive(f"{stem}ReadSchema", (base,), {"exclude": (*excluded, *write_only)}, _require)
+    # unknown=EXCLUDE only keeps `additionalProperties` out of the document.
+    read_meta = {"exclude": (*excluded, *write_only), "unknown": EXCLUDE}
+    read = _derive(f"{stem}ReadSchema", (base,), read_meta, _require)
     create = _derive(
         f"{stem}CreateSchema",
         (DropReadOnly, base),

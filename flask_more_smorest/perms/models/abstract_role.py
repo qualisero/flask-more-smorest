@@ -40,7 +40,7 @@ class AbstractDomain(BasePermsModel):
         class CustomDomain(AbstractDomain):
             __tablename__ = "domain"
 
-            name: Mapped[str] = mapped_column(db.String(255), nullable=False)
+            name: Mapped[str] = mapped_column(db.String(255), unique=True, nullable=False)
             display_name: Mapped[str] = mapped_column(db.String(255), nullable=False)
             active: Mapped[bool] = mapped_column(db.Boolean, default=True, nullable=False)
 
@@ -53,7 +53,7 @@ class AbstractDomain(BasePermsModel):
     __tablename__ = "domain"
     __table_args__ = {"extend_existing": True}  # noqa: RUF012
 
-    name: Mapped[str] = mapped_column(sa.String(255), nullable=False)
+    name: Mapped[str] = mapped_column(sa.String(255), unique=True, nullable=False)
     display_name: Mapped[str] = mapped_column(sa.String(255), nullable=False)
     active: Mapped[bool] = mapped_column(sa.Boolean(), default=True, nullable=False)
 

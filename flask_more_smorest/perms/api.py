@@ -41,14 +41,21 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+class _ResponseOnly(ma.Schema):
+    """Base of document-only response schemas: EXCLUDE leaves `additionalProperties` out."""
+
+    class Meta:
+        unknown = ma.EXCLUDE
+
+
 # RFC 7807 error body, for the OpenAPI document only. from_dict: a member named `fields` would shadow Schema.fields.
-ProblemSchema = ma.Schema.from_dict(
+ProblemSchema = _ResponseOnly.from_dict(
     {
-        "type": ma.fields.String(),
-        "title": ma.fields.String(),
-        "status": ma.fields.Integer(),
-        "detail": ma.fields.String(),
-        "instance": ma.fields.String(),
+        "type": ma.fields.String(required=True),
+        "title": ma.fields.String(required=True),
+        "status": ma.fields.Integer(required=True),
+        "detail": ma.fields.String(required=True),
+        "instance": ma.fields.String(required=True),
         "fields": ma.fields.Dict(),
         "errors": ma.fields.Dict(),
     },
@@ -97,6 +104,13 @@ class _FmsDoc(BasePlugin):
                 for code, resp in success.items():
                     if str(code) == "200":
                         resp.setdefault("headers", {})["X-Pagination"] = "X-Pagination"
+
+
+def _drop_write_only(converter: Any, field: Any, *, ret: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    # Filter fields are load_only, and `writeOnly` means nothing on a query parameter.
+    if ret.get("in") == "query":
+        ret.get("schema", {}).pop("writeOnly", None)
+    return {}
 
 
 def _drop_null_default(converter: Any, field: Any, *, ret: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
@@ -155,7 +169,10 @@ class Api(ApiOrig):
                 "content": {"application/json": {"schema": PaginationMetadataSchema}},
             },
         )
+        # flask-smorest's own response-only schema: correct it in the document.
+        self.spec.components.schemas["PaginationMetadata"].pop("additionalProperties", None)
         self.ma_plugin.converter.add_attribute_function(_drop_null_default)
+        self.ma_plugin.converter.add_parameter_attribute_function(_drop_write_only)
 
     def _register_responses(self) -> None:
         """Register the default responses as problem+json."""

@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING, Any
 
-from marshmallow import fields, pre_load
+from marshmallow import EXCLUDE, Schema, fields, pre_load, validate
 
 from ..sqla.base_model import BaseSchema
 from ..sqla.schema import SafeStr
@@ -30,11 +30,12 @@ class RoleNames(fields.List[str]):
 class UserSchema(BaseUserSchema):
     """Public user schema - extends auto-generated schema."""
 
-    password = fields.Str(required=True, load_only=True, validate=validate_password_length)
+    password = fields.Str(required=True, load_only=True, validate=[validate.Length(min=1), validate_password_length])
     old_password = fields.Str(
         load_only=True, load_default=None, metadata={"update_only": True}, validate=validate_password_length
     )
-    roles = RoleNames()
+    roles = RoleNames(metadata={"default": []})
+    is_enabled = fields.Boolean(metadata={"default": True})
     is_admin = fields.Bool(dump_only=True)
     is_superadmin = fields.Bool(dump_only=True)
 
@@ -55,8 +56,11 @@ class UserLoginSchema(UserSchema):
         return data
 
 
-class TokenSchema(BaseSchema):
+class TokenSchema(Schema):
     """Schema for JWT token response."""
+
+    class Meta:
+        unknown = EXCLUDE  # response only: no `additionalProperties` in the document
 
     access_token = fields.Str(required=True)
     token_type = fields.Str(dump_default="bearer")

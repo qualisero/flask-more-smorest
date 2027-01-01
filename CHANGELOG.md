@@ -13,7 +13,7 @@ the full list.
 ### Changed (breaking)
 
 - Tables: `user` is now `users`, `email` is `String(255)`, role rows are unique per user, role and
-  domain, and timestamp defaults are UTC (`DATETIME(6)` on MySQL and MariaDB).
+  domain, domain names are unique, and timestamp defaults are UTC (`DATETIME(6)` on MySQL and MariaDB).
 - Passwords and tokens: `password` is now `password_hash`, users need `old_password` only for their
   own password, and tokens without `exp` are refused.
 - Roles: nobody changes their own roles or disables or deletes their own account, and role changes
@@ -21,7 +21,8 @@ the full list.
 - Data access: `delete()` only marks a soft-delete record, and overrides of `get_by`, `save`,
   `update` and `delete` must accept `session=`.
 - Schemas: separate Read, Create and Update bodies; relationships only where
-  `__schema_relationships__` names them; server-set columns are read-only.
+  `__schema_relationships__` names them; server-set columns are read-only; generated schemas no
+  longer show or accept the stored `token` of a token model.
 - Errors: validation errors are problem+json with `errors`, and error texts changed.
 - Routes: `POST` answers 201, `max_page_size` is 100, the health body has no `version`, and
   `as_admin` takes no `roles=`.
@@ -33,7 +34,7 @@ the full list.
 - `hash_password`, `check_password` and `last_login_at` on login.
 - `role_names`, `set_roles()`, `role_endpoint` and `ROLE_ADMIN`.
 - `session=` on the model methods, and `log_slow_queries()`.
-- `__schema_relationships__`.
+- `__schema_relationships__` and `__schema_exclude__`.
 
 ### Removed
 

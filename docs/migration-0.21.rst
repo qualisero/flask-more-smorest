@@ -90,7 +90,17 @@ On SQLite, make the column changes inside ``op.batch_alter_table``.
           "uq_user_role_user_id_role_domain_id", "user_role", ["user_id", "role", "domain_id"]
       )
 
-6. In an existing ``env.py``, add the render hook, so that later revisions keep ``DATETIME(6)``:
+6. Make domain names unique. Rename or remove duplicate names first: this query lists them.
+
+   .. code-block:: sql
+
+      SELECT name FROM domain GROUP BY name HAVING COUNT(*) > 1;
+
+   .. code-block:: python
+
+      op.create_unique_constraint("uq_domain_name", "domain", ["name"])
+
+7. In an existing ``env.py``, add the render hook, so that later revisions keep ``DATETIME(6)``:
 
    .. code-block:: python
 
@@ -110,6 +120,7 @@ Tables and columns
 - ``User.password`` (bytes) is now ``User.password_hash`` (``String(255)``).
 - ``email`` is ``String(255)``.
 - A user has at most one role row per ``role`` and ``domain_id``.
+- Domain names are unique.
 - Server-side timestamp defaults are UTC. Datetime columns are ``DATETIME(6)`` on MySQL and MariaDB.
 
 Passwords, login and tokens
@@ -124,6 +135,8 @@ Passwords, login and tokens
 - Generated model schemas have no ``password`` field; only ``UserSchema`` declares it. A write-only
   column is neither input nor output of a generated schema.
 - ``User.update()`` refuses ``password_hash``.
+- ``__schema_exclude__`` names the columns a generated schema neither accepts nor returns. The stored
+  ``token`` of a token model is one of them.
 
 Roles and accounts
 ~~~~~~~~~~~~~~~~~~
@@ -151,7 +164,8 @@ Schemas
 
 - CRUD routes derive Read, Create and Update schemas from the model's schema. Write bodies ignore
   read-only fields, so a ``GET`` body can be sent back; unknown fields give a 422.
-- ``deleted_at``, ``last_login_at`` and ``email_verified_at`` are read-only.
+- The ``deleted_at``, ``last_login_at`` and ``email_verified_at`` columns of the library are
+  read-only.
 - Generated schemas hold columns only. Name the relationships to show in
   ``__schema_relationships__``.
 - String fields refuse the NUL character.
