@@ -184,7 +184,7 @@ class AbstractUserRole(BasePermsModel):
     @classmethod
     def _user_bypasses_perms(cls, user: Any) -> bool:
         """Role rows keep their own rules: admins never bypass them."""
-        return cls.perms_disabled or not has_request_context()
+        return cls._perms_bypassed() or not has_request_context()
 
     def _can_write(self, user: Any) -> bool:
         """Admins manage plain roles, superadmins manage every role, nobody manages their own elevated role.

@@ -143,7 +143,7 @@ class User(AbstractUser):
         password = kwargs.pop("password", None)
         old_password = kwargs.pop("old_password", None)
 
-        if password and not getattr(self, "perms_disabled", False):
+        if password and not (self.perms_disabled or self._perms_bypassed()):
             if old_password is None:
                 raise UnprocessableEntity(
                     fields={"old_password": "Cannot be empty"},

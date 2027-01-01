@@ -3,6 +3,7 @@
 import logging
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Self, cast
 
 import sqlalchemy as sa
@@ -17,6 +18,9 @@ from ..error.exceptions import ForbiddenError, UnauthorizedError
 from ..sqla import BaseModel as SQLABaseModel
 
 logger = logging.getLogger(__name__)
+
+# Per thread and task, so a bypass never covers another request.
+_bypassed: ContextVar[frozenset[type]] = ContextVar("flask_more_smorest_bypassed", default=frozenset())
 
 
 class BasePermsModel(SQLABaseModel):
@@ -52,15 +56,20 @@ class BasePermsModel(SQLABaseModel):
             >>> with Article.bypass_perms():
             ...     article.delete()  # No permission check
         """
-        original = cls.perms_disabled
-        cls.perms_disabled = True
+        token = _bypassed.set(_bypassed.get() | {cls})
         try:
             yield
         finally:
-            cls.perms_disabled = original
+            _bypassed.reset(token)
+
+    @classmethod
+    def _perms_bypassed(cls) -> bool:
+        """True if the class is switched off or a bypass_perms block of it or a parent is open here."""
+        return cls.perms_disabled or any(issubclass(cls, c) for c in _bypassed.get())
 
     def _should_bypass_perms(self) -> bool:
-        return self.perms_disabled or not has_request_context()
+        # self.perms_disabled: a single record can be switched off too.
+        return self.perms_disabled or self._perms_bypassed() or not has_request_context()
 
     @classmethod
     def _user_bypasses_perms(cls, user: Any) -> bool:
@@ -68,7 +77,7 @@ class BasePermsModel(SQLABaseModel):
 
         True when perms are disabled, outside a request context, or the user is admin.
         """
-        if cls.perms_disabled or not has_request_context():
+        if cls._perms_bypassed() or not has_request_context():
             return True
         return user is not None and (user.has_role(ROLE_ADMIN) or user.has_role(ROLE_SUPERADMIN))
 

@@ -935,9 +935,8 @@ class TestMaximalFeatureIntegration:
         article = Article(title="Test", content="Content", published=True, author_id=test_user.id)
         article.save()
 
-        # We can force perms_disabled = True explicitly.
         with Article.bypass_perms():
-            assert Article.perms_disabled is True
+            assert Article._perms_bypassed() is True
             article.delete()
 
         assert Article.get(article.id) is None
