@@ -41,6 +41,11 @@ def init_jwt(app: Flask) -> None:
     # was constructed with; there is no public API to attach them to another app.
     jwt._set_error_handler_callbacks(app)  # pyright: ignore[reportPrivateUsage]
 
+    # PyJWT only checks "exp" when present: refuse tokens that never expire.
+    @jwt.token_verification_loader
+    def _has_exp(_header: dict[str, Any], payload: dict[str, Any]) -> bool:
+        return "exp" in payload
+
     # Set up user_identity_lookup for JWT
     @jwt.user_identity_loader
     def user_identity_lookup(user: AbstractUser | uuid.UUID) -> str:

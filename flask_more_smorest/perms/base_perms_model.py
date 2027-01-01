@@ -9,6 +9,7 @@ from typing import Any, Self, cast
 import sqlalchemy as sa
 from flask import has_request_context
 from flask_jwt_extended import exceptions
+from sqlalchemy.orm import Session
 from sqlalchemy.orm.state import InstanceState
 from werkzeug.exceptions import Unauthorized
 
@@ -49,8 +50,10 @@ class BasePermsModel(SQLABaseModel):
 
     @classmethod
     @contextmanager
-    def bypass_perms(cls) -> Generator[None]:
+    def bypass_perms(cls, session: Session | None = None) -> Generator[None]:
         """Temporarily disable permission checking for this model class.
+
+        `session` is accepted and unused: the bypass is not tied to a session.
 
         Example:
             >>> with Article.bypass_perms():
@@ -117,10 +120,10 @@ class BasePermsModel(SQLABaseModel):
         try:
             return check_func()
         except (exceptions.JWTExtendedException, Unauthorized):
-            raise UnauthorizedError("User must be authenticated")
+            raise UnauthorizedError("User must be authenticated.")
         except RuntimeError as e:
             if not has_request_context():
-                raise UnauthorizedError("User must be authenticated")
+                raise UnauthorizedError("User must be authenticated.")
             raise e
 
     def can_write(self, user: Any = None) -> bool:
@@ -262,9 +265,7 @@ class BasePermsModel(SQLABaseModel):
             raise ForbiddenError(
                 operation=action,
                 resource_type=self.__class__.__name__,
-                resource_id=self.id,
-                reason=reason,
-                user_id=str(user_id) if user_id else None,
+                resource_id=None if action == "create" else self.id,
             )
 
     def _get_permission_failure_reason(self, operation: str) -> str | None:
@@ -295,29 +296,29 @@ class BasePermsModel(SQLABaseModel):
             return "not authenticated"
         return None  # Generic "permission denied"
 
-    def save(self, commit: bool = True) -> Self:
+    def save(self, commit: bool = True, *, session: Session | None = None) -> Self:
         """Extend BaseModel save with permission checks."""
         state = cast(InstanceState[Any], sa.inspect(self))
         if getattr(state, "transient", False) or getattr(state, "pending", False):
             self._check_permission("create")
         else:
             self._check_permission("write")
-        return super().save(commit=commit)
+        return super().save(commit=commit, session=session)
 
-    def update(self, commit: bool = True, **kwargs: Any) -> None:
+    def update(self, commit: bool = True, *, session: Session | None = None, **kwargs: Any) -> None:
         """Refuse before touching anything: save() only sees the record with the new values."""
         state = cast(InstanceState[Any], sa.inspect(self))
         if not (getattr(state, "transient", False) or getattr(state, "pending", False)):
             self._check_permission("write")
-        super().update(commit=commit, **kwargs)
+        super().update(commit=commit, session=session, **kwargs)
 
-    def delete(self, commit: bool = True) -> None:
+    def delete(self, commit: bool = True, *, session: Session | None = None) -> None:
         """Extend BaseModel delete with permission checks."""
         self._check_permission("delete")
-        return super().delete(commit=commit)
+        return super().delete(commit=commit, session=session)
 
     @classmethod
-    def get_by(cls, **kwargs: Any) -> Self | None:
+    def get_by(cls, *, session: Session | None = None, **kwargs: Any) -> Self | None:
         """Get resource by field values with permission check.
 
         Returns:
@@ -329,7 +330,7 @@ class BasePermsModel(SQLABaseModel):
         """
         from flask import current_app
 
-        res = super().get_by(**kwargs)
+        res = super().get_by(session=session, **kwargs)
         if res is None:
             return None
 
@@ -339,7 +340,9 @@ class BasePermsModel(SQLABaseModel):
         if current_app and current_app.config.get("RETURN_404_ON_ACCESS_DENIED"):
             return None
 
-        raise ForbiddenError(f"User not allowed to read resource: {res}")
+        # After a lookup by other columns the caller never sent the id and must not learn it.
+        resource_id = res.id if "id" in kwargs else None
+        raise ForbiddenError(operation="read", resource_type=cls.__name__, resource_id=resource_id)
 
     def check_create(
         self, val: list[Any] | set[Any] | tuple[Any, ...] | object, _visited: set[int] | None = None
@@ -363,7 +366,7 @@ class BasePermsModel(SQLABaseModel):
 
         if isinstance(val, BasePermsModel):
             if getattr(sa.inspect(val), "transient", False) and not val.can_create():
-                raise ForbiddenError(f"User not allowed to create resource: {val}")
+                raise ForbiddenError(operation="create", resource_type=type(val).__name__)
         elif isinstance(val, list | set | tuple):
             for x in val:
                 self.check_create(x, _visited=_visited)

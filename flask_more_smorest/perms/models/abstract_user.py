@@ -13,10 +13,10 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self, TypeVar
 
 import sqlalchemy as sa
 from sqlalchemy.ext.declarative import declared_attr
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
 from ...error.exceptions import ForbiddenError, UnprocessableEntity
-from ...utils import check_password_hash, generate_password_hash
+from ...utils import check_password, hash_password
 from ..base_perms_model import BasePermsModel
 from ..user_context import AdminRole
 
@@ -64,12 +64,12 @@ class AbstractUser(BasePermsModel):
     """
 
     __abstract__ = True  # No table is created
-    __tablename__ = "user"
+    __tablename__ = "users"
     __table_args__ = {"extend_existing": True}  # noqa: RUF012
-    __write_only_fields__: ClassVar[tuple[str, ...]] = ("password",)
+    __write_only_fields__: ClassVar[tuple[str, ...]] = ("password_hash",)
 
-    email: Mapped[str] = mapped_column(sa.String(128), unique=True, nullable=False)
-    password: Mapped[bytes | None] = mapped_column(sa.LargeBinary(128), nullable=True)
+    email: Mapped[str] = mapped_column(sa.String(255), unique=True, nullable=False)
+    password_hash: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
     is_enabled: Mapped[bool] = mapped_column(
         sa.Boolean(),
         default=True,
@@ -111,11 +111,22 @@ class AbstractUser(BasePermsModel):
     def __init__(self, **kwargs: object):
         """Create new user with optional password hashing."""
         password = kwargs.pop("password", None)
+        names = self._pop_role_names(kwargs)
         super().__init__(**kwargs)
+        if names is not None:
+            self.set_roles(names)
         if password:
             if not isinstance(password, str):
                 raise TypeError("Password must be a string")
             self.set_password(password)
+
+    @staticmethod
+    def _pop_role_names(kwargs: dict[str, Any]) -> list[str] | None:
+        """Take `roles` out of kwargs when it lists names; role objects stay for the relationship."""
+        roles = kwargs.get("roles")
+        if isinstance(roles, list) and all(isinstance(r, str) for r in roles):
+            return kwargs.pop("roles")
+        return None
 
     @classmethod
     def get_current_user(cls: type[UserT]) -> UserT | None:
@@ -155,41 +166,62 @@ class AbstractUser(BasePermsModel):
 
     def set_password(self, password: str) -> None:
         """Set password with secure hashing."""
-        self.password = generate_password_hash(password)
+        self.password_hash = hash_password(password)
 
     def is_password_correct(self, password: str) -> bool:
         """Check if provided password matches stored hash."""
-        if self.password is None:
-            return False
-        return isinstance(password, str) and check_password_hash(password=password, hashed=self.password)
+        return isinstance(password, str) and check_password(password, self.password_hash)
 
-    def update(self, commit: bool = True, **kwargs: str | int | float | bool | bytes | None) -> None:
+    def update(self, commit: bool = True, *, session: Session | None = None, **kwargs: Any) -> None:
         """Update user with password handling."""
         password = kwargs.pop("password", None)
         old_password = kwargs.pop("old_password", None)
 
-        if password and not (self.perms_disabled or self._perms_bypassed()):
+        names = self._pop_role_names(kwargs)
+        if (
+            names is not None
+            and not self._should_bypass_perms()
+            and (me := self.get_current_user()) is not None
+            and me.id == self.id
+        ):
+            if {n.upper() for n in names} != set(self.role_names):
+                raise ForbiddenError("Only another admin can change your roles.")
+            names = None  # unchanged: writing could turn a domain role into a global one
+
+        # Only your own password needs the old one; an admin resets another user's without it.
+        if (
+            password
+            and not self._should_bypass_perms()
+            and (me := self.get_current_user()) is not None
+            and me.id == self.id
+        ):
             if old_password is None:
-                raise UnprocessableEntity(
-                    fields={"old_password": "Cannot be empty"},
-                    message="Must provide old_password to set new password",
-                )
+                message = "Must provide old_password to set new password."
+                raise UnprocessableEntity(fields={"old_password": message}, message=message)
             if not self.is_password_correct(str(old_password)):
-                raise UnprocessableEntity(
-                    message="Old password is incorrect",
-                    fields={"old_password": "Old password is incorrect"},
-                    location="json",
-                )
+                message = "Old password is incorrect."
+                raise UnprocessableEntity(fields={"old_password": message}, message=message, location="json")
 
         if kwargs.get("is_enabled", self.is_enabled) != self.is_enabled and not self._should_bypass_perms():
             current_user = self.get_current_user()
             if current_user is None or current_user.id == self.id or not current_user.is_admin:
-                raise ForbiddenError("Only another admin can enable or disable an account")
+                raise ForbiddenError("Only another admin can enable or disable an account.")
 
-        super().update(commit=False, **kwargs)
+        if names is not None:
+            # Refuse before the roles change: super().update() would only check afterwards.
+            self._check_permission("write")
+            self.set_roles(names)
+
+        super().update(commit=False, session=session, **kwargs)
         if password:
             self.set_password(str(password))
-        self.save(commit=commit)
+        self.save(commit=commit, session=session)
+
+    def delete(self, commit: bool = True, *, session: Session | None = None) -> None:
+        """Delete the user; nobody deletes their own account."""
+        if not self._should_bypass_perms() and (me := self.get_current_user()) is not None and me.id == self.id:
+            raise ForbiddenError("Only another admin can delete your account.")
+        super().delete(commit=commit, session=session)
 
     @property
     def is_admin(self) -> bool:
@@ -238,6 +270,33 @@ class AbstractUser(BasePermsModel):
         """List user roles as strings."""
         roles = self.roles
         return [r.role for r in roles]
+
+    @property
+    def role_names(self) -> list[str]:
+        """Sorted role names, each once."""
+        return sorted({r.role for r in self.roles})
+
+    def set_roles(self, names: list[str]) -> None:
+        """Replace the global roles with `names`; domain-scoped rows are left alone.
+
+        Raises:
+            ForbiddenError: If the caller may not add or remove one of the role rows (nothing changes).
+        """
+        from ..user_registry import get_role_model
+
+        role_cls = get_role_model()
+        wanted = {n.upper() for n in names}
+        kept = [r for r in self.roles if r.domain_id is not None or r.role in wanted]
+        missing = wanted - {r.role for r in kept if r.domain_id is None}
+        added = [role_cls(role=n) for n in sorted(missing)]
+        if not self._should_bypass_perms():
+            for row in added:
+                row.user_id = self.id  # so the "nobody for their own elevated role" rule sees the owner
+                row._check_permission("create")
+            for row in self.roles:
+                if row not in kept:
+                    row._check_permission("delete")
+        self.roles = kept + added
 
     def _can_read(self, user: Self | None) -> bool:
         """Default read permission: users can read their own profile.

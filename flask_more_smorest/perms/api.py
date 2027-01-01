@@ -9,6 +9,7 @@ import datetime as dt
 import logging
 from typing import TYPE_CHECKING, Any
 
+import jwt
 import sqlalchemy as sa
 from apispec.ext.marshmallow import MarshmallowPlugin
 from apispec.ext.marshmallow import resolver as default_resolver
@@ -17,9 +18,16 @@ from flask_jwt_extended import exceptions as jwt_exceptions
 from flask_jwt_extended import verify_jwt_in_request
 from flask_smorest import Api as ApiOrig
 from marshmallow import Schema
+from werkzeug.exceptions import HTTPException
 
 from ..error.error_handlers import RequestHandlers
-from ..error.exceptions import ForbiddenError, UnauthorizedError
+from ..error.exceptions import (
+    BadRequestError,
+    ForbiddenError,
+    UnauthorizedError,
+    UnprocessableEntity,
+    get_error_type_uri,
+)
 from .jwt import init_jwt
 
 if TYPE_CHECKING:
@@ -60,6 +68,23 @@ class Api(ApiOrig):
             spec_kwargs["security"] = [{"jwt": []}]
 
         super().__init__(app, spec_kwargs=spec_kwargs)
+
+    def handle_http_exception(self, error: HTTPException) -> tuple[Any, int | None, Any]:
+        """Send schema validation errors (webargs) as problem+json; leave other HTTP errors to flask-smorest."""
+        data: dict[str, Any] = getattr(error, "data", None) or {}
+        if "messages" not in data:
+            return super().handle_http_exception(error)
+        status = error.code or 422
+        cls = BadRequestError if status == 400 else UnprocessableEntity
+        body: dict[str, Any] = {
+            "type": get_error_type_uri(cls.error_code()),
+            "title": cls.TITLE,
+            "status": status,
+            "detail": "Invalid input data." if status == 422 else error.description,
+            "instance": request.path,
+            "errors": data["messages"],
+        }
+        return body, status, {**(data.get("headers") or {}), "Content-Type": "application/problem+json"}
 
     def init_app(self, app: "Flask", *pargs: Any, **kwargs: Any) -> None:
         """Initialize the API with a Flask application.
@@ -121,36 +146,44 @@ class Api(ApiOrig):
                 if not request.endpoint or request.endpoint.startswith("api-docs"):
                     return
                 admin_endpoint = False
+                roles: tuple[str, ...] = ()
                 if request.endpoint in app.view_functions:
                     fn = app.view_functions[request.endpoint]
                     public_endpoint = getattr(fn, "_is_public", False)
                     admin_endpoint = getattr(fn, "_is_admin", False)
+                    roles = getattr(fn, "_roles", ())
                     if hasattr(fn, "view_class"):
                         view_class = getattr(fn, "view_class", None)
                         public_endpoint |= getattr(view_class, "_is_public", False)
                         admin_endpoint |= getattr(view_class, "_is_admin", False)
+                        roles = roles or getattr(view_class, "_roles", ())
                         # Handle MethodView classes:
                         if actual_method := getattr(view_class, request.method.lower(), None):
                             public_endpoint |= getattr(actual_method, "_is_public", False)
                             admin_endpoint |= getattr(actual_method, "_is_admin", False)
-                    if public_endpoint and not admin_endpoint:
+                            roles = getattr(actual_method, "_roles", roles)
+                    if public_endpoint and not admin_endpoint and not roles:
                         return
                 try:
                     # NOTE: we do not completely skip auth if DISABLE_AUTH=1, in case the endpoint relies on authenticated user context
                     verify_jwt_in_request()
-                except (
-                    jwt_exceptions.JWTDecodeError,
-                    jwt_exceptions.NoAuthorizationError,
-                ) as e:
+                except (jwt_exceptions.JWTExtendedException, jwt.PyJWTError):
                     if app.config.get("DISABLE_AUTH", False):
                         return
-                    raise UnauthorizedError(f"Invalid token ({e})")
+                    raise UnauthorizedError("Missing or invalid token.")
 
                 if admin_endpoint:
                     from .user_context import is_current_user_admin
 
                     if not is_current_user_admin():
-                        raise ForbiddenError("Admin access only")
+                        raise ForbiddenError("Admin access only.")
+
+                if roles:
+                    from .user_context import get_current_user, is_current_user_admin
+
+                    user = get_current_user()
+                    if not is_current_user_admin() and not (user and any(user.has_role(r) for r in roles)):
+                        raise ForbiddenError(f"One of these roles is required: {', '.join(roles)}.")
 
             extensions_state["require_login_registered"] = True
 
@@ -160,15 +193,13 @@ class Api(ApiOrig):
         The health endpoint provides:
         - Application status (healthy/unhealthy)
         - Database connectivity check
-        - Timestamp and version information
+        - Timestamp
 
         This endpoint is public and does not require authentication.
 
         Args:
             app: Flask application to register the endpoint on
         """
-        from .. import __version__
-
         # Allow customizing the health endpoint path
         health_path = app.config.get("HEALTH_ENDPOINT_PATH", "/health")
 
@@ -189,7 +220,6 @@ class Api(ApiOrig):
             health: dict[str, Any] = {
                 "status": "healthy",
                 "timestamp": dt.datetime.now(dt.UTC).isoformat(),
-                "version": __version__,
             }
 
             # Check database connectivity
@@ -198,7 +228,7 @@ class Api(ApiOrig):
                 health["database"] = "connected"
             except Exception as e:
                 logger.error("Health check failed: database error - %s", str(e))
-                health["database"] = "error"
+                health["database"] = "disconnected"
                 health["status"] = "unhealthy"
                 return jsonify(health), 503
 

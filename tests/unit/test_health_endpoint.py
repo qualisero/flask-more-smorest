@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from flask import Flask
 
-from flask_more_smorest import __version__, db, init_db
+from flask_more_smorest import db, init_db
 from flask_more_smorest.perms import Api
 
 
@@ -28,7 +28,7 @@ class TestHealthEndpointDefault:
             data = response.get_json()
             assert data["status"] == "healthy"
             assert data["database"] == "connected"
-            assert data["version"] == __version__
+            assert "version" not in data
             assert "timestamp" in data
 
     def test_health_endpoint_is_public(self, unit_app: Flask) -> None:

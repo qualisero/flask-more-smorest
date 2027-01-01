@@ -196,4 +196,4 @@ def test_role_rules_apply_to_a_custom_role_class(app: Flask, custom_models: Simp
     assert post("user", "user", "SUPERADMIN") == 403
     assert post("admin", "admin", "SUPERADMIN") == 403
     assert post("admin", "user", "ADMIN") == 403
-    assert post("admin", "user", "EDITOR") == 200
+    assert post("admin", "user", "EDITOR") == 201

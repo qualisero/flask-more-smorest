@@ -72,7 +72,6 @@ The health endpoint returns JSON with application status:
    {
      "status": "healthy",
      "timestamp": "2026-01-11T08:30:00+00:00",
-     "version": "0.6.0",
      "database": "connected"
    }
 

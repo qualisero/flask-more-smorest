@@ -6,10 +6,13 @@ view_args injection and schema generation utilities.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+import functools
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
+import sqlalchemy as sa
 from flask import request
-from marshmallow import fields, pre_load
+from marshmallow import Schema, ValidationError, fields, missing, pre_load
 from marshmallow_sqlalchemy import ModelConverter, SQLAlchemyAutoSchema, SQLAlchemyAutoSchemaOpts
 
 if TYPE_CHECKING:
@@ -19,12 +22,25 @@ if TYPE_CHECKING:
     PropertyOrColumn = ColumnProperty[Any] | Any
 
 
+class SafeStr(fields.String):
+    """String that refuses NUL characters, which PostgreSQL cannot store."""
+
+    def _deserialize(self, value: Any, attr: str | None, data: Mapping[str, Any] | None, **kwargs: Any) -> str:
+        result = super()._deserialize(value, attr, data, **kwargs)
+        if "\x00" in result:
+            raise ValidationError("NUL characters are not allowed")
+        return result
+
+
 class WriteOnlyConverter(ModelConverter):
     """Accept the fields a model names in ``__write_only_fields__``, but never return them."""
 
     def property2field(self, prop: Any, **kwargs: Any) -> Any:
         if prop.key in getattr(prop.parent.class_, "__write_only_fields__", ()):
             kwargs.setdefault("load_only", True)
+            # A client-set hash would skip the old-password rule: no input either.
+            if prop.key == "password_hash":
+                kwargs.setdefault("dump_only", True)
         return super().property2field(prop, **kwargs)
 
 
@@ -101,6 +117,10 @@ class BaseModelConverter(WriteOnlyConverter):
     and dump_only settings.
     """
 
+    SQLA_TYPE_MAPPING = ModelConverter.SQLA_TYPE_MAPPING | dict.fromkeys(
+        (sa.String, sa.Text, sa.Unicode, sa.UnicodeText), SafeStr
+    )
+
     def property2field(self, prop: Any, **kwargs: Any) -> Any:
         """Convert a property to a field, with to-many relationships read-only.
 
@@ -136,12 +156,53 @@ class BaseModelConverter(WriteOnlyConverter):
         kwargs.update({"allow_none": allow_none, "required": required, "dump_only": True})
 
 
+class ReadableNested(fields.Nested):
+    """Nested related object(s); rows the caller may not read are left out (to-one: null)."""
+
+    def _serialize(self, nested_obj: Any, attr: str | None, obj: Any, **kwargs: Any) -> Any:
+        def readable(row: Any) -> bool:
+            return not hasattr(row, "can_read") or row.can_read()
+
+        if nested_obj is not None:
+            if self.many:
+                nested_obj = [row for row in nested_obj if readable(row)]
+            elif not readable(nested_obj):
+                return None
+        return super()._serialize(nested_obj, attr, obj, **kwargs)
+
+
+def _column_schema(model_cls: type, db_session: Any, attrs: dict[str, Any]) -> type[BaseSchema]:
+    """Auto schema of the model's columns, plus the fields in `attrs`."""
+    meta = {
+        "model": model_cls,
+        "include_relationships": False,
+        "include_fk": True,
+        "load_instance": True,
+        "sqla_session": db_session,
+        "model_converter": BaseModelConverter,
+        "dump_only": ("id", "created_at", "updated_at"),
+    }
+    return type(f"{model_cls.__name__}AutoSchema", (BaseSchema,), {**attrs, "Meta": type("Meta", (object,), meta)})
+
+
+@functools.cache
+def _nested_schema(model_cls: Any) -> type[Schema]:
+    """Schema of a nested object: columns only."""
+    if not getattr(model_cls, "__schema_relationships__", ()):
+        return crud_schemas(model_cls.Schema)[0]
+
+    from .database import db
+
+    read = crud_schemas(_column_schema(model_cls, db.session, {}))[0]
+    return type(f"{model_cls.__name__}NestedSchema", (read,), {})
+
+
 def create_model_schema(model_cls: type, *, db_session: Any = None) -> type[BaseSchema]:
     """Create a Marshmallow schema for a SQLAlchemy model class.
 
     This function generates a schema class with sensible defaults for
-    CRUD operations, including relationship handling and automatic
-    timestamp field management.
+    CRUD operations: columns, plus the relationships the model names in
+    ``__schema_relationships__`` (read-only, one level deep).
 
     Args:
         model_cls: SQLAlchemy model class to generate schema for
@@ -163,22 +224,69 @@ def create_model_schema(model_cls: type, *, db_session: Any = None) -> type[Base
     if db_session is None:
         db_session = db.session
 
-    return type(
-        f"{model_cls.__name__}AutoSchema",
-        (BaseSchema,),
-        {
-            "Meta": type(
-                "Meta",
-                (object,),
-                {
-                    "model": model_cls,
-                    "include_relationships": True,
-                    "include_fk": True,
-                    "load_instance": True,
-                    "sqla_session": db_session,
-                    "model_converter": BaseModelConverter,
-                    "dump_only": ("id", "created_at", "updated_at"),
-                },
-            )
-        },
+    nested: dict[str, Any] = {}
+    for name in getattr(model_cls, "__schema_relationships__", ()):
+        rel = sa.inspect(model_cls).relationships[name]
+        nested[name] = ReadableNested(
+            _nested_schema(rel.mapper.class_), many=rel.uselist, dump_only=True, allow_none=not rel.uselist
+        )
+    return _column_schema(model_cls, db_session, nested)
+
+
+class DropReadOnly:
+    """Ignore the read-only names of the Read schema in a write body, so a GET body can be sent back."""
+
+    read_only_keys: ClassVar[frozenset[str]] = frozenset()
+
+    @pre_load
+    def drop_read_only(self, data: Any, **kwargs: Any) -> Any:
+        if not isinstance(data, Mapping):
+            return data
+        return {k: v for k, v in data.items() if k not in self.read_only_keys}
+
+
+def _require(schema: Schema, field_name: str, field_obj: Any) -> None:
+    field_obj.required = True
+
+
+def _optional(schema: Schema, field_name: str, field_obj: Any) -> None:
+    field_obj.required = False
+    field_obj.load_default = missing  # a default would overwrite the stored value on PATCH
+
+
+def _derive(name: str, bases: tuple[type, ...], meta: dict[str, Any], hook: Any = None, **attrs: Any) -> type[Schema]:
+    """Subclass a schema with extra Meta options and an extra on_bind_field step."""
+    parent = next(b for b in bases if issubclass(b, Schema))
+    attrs["Meta"] = type("Meta", (getattr(parent, "Meta", object),), meta)
+    if hook is not None:
+
+        def on_bind_field(self: Schema, field_name: str, field_obj: Any) -> None:
+            parent.on_bind_field(self, field_name, field_obj)
+            hook(self, field_name, field_obj)
+
+        attrs["on_bind_field"] = on_bind_field
+    return cast("type[Schema]", type(name, bases, attrs))
+
+
+@functools.cache
+def crud_schemas(base: type[Schema]) -> tuple[type[Schema], type[Schema], type[Schema]]:
+    """Derive the Read, Create and Update schemas of a resource from its one schema."""
+    stem = base.__name__.removesuffix("Schema").removesuffix("Auto").removesuffix("Read")
+    declared = base().fields
+    excluded = tuple(getattr(getattr(base, "Meta", object), "exclude", ()))
+    write_only = tuple(n for n, f in declared.items() if f.load_only)
+    read_only = tuple(n for n, f in declared.items() if f.dump_only)
+    update_only = tuple(n for n, f in declared.items() if f.metadata.get("update_only"))
+
+    read = _derive(f"{stem}ReadSchema", (base,), {"exclude": (*excluded, *write_only)}, _require)
+    create = _derive(
+        f"{stem}CreateSchema",
+        (DropReadOnly, base),
+        {"exclude": (*excluded, *read_only, *update_only)},
+        # Names that are also write-only (password_hash) are not in Read: they stay unknown and are refused.
+        read_only_keys=frozenset(f.data_key or n for n, f in declared.items() if f.dump_only and not f.load_only),
     )
+    update = _derive(
+        f"{stem}UpdateSchema", (create,), {"exclude": (*excluded, *read_only), "load_instance": False}, _optional
+    )
+    return read, create, update

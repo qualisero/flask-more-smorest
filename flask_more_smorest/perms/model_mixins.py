@@ -95,7 +95,7 @@ class HasUserMixin:
 
         return mapped_column(
             sa.Uuid(as_uuid=True),
-            sa.ForeignKey("user.id", ondelete="CASCADE"),
+            sa.ForeignKey("users.id", ondelete="CASCADE"),
             nullable=nullable,
             default=default_callable,
         )
@@ -208,8 +208,8 @@ class UserOwnershipMixin(HasUserMixin):
 class TimestampMixin:
     """Adds authentication-related timestamps: last_login_at, email_verified_at."""
 
-    last_login_at: Mapped[dt.datetime | None] = mapped_column(sa.DateTime(), nullable=True)
-    email_verified_at: Mapped[dt.datetime | None] = mapped_column(sa.DateTime(), nullable=True)
+    last_login_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    email_verified_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
 class ProfileMixin:

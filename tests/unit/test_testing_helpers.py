@@ -285,7 +285,7 @@ class TestAsAdminIntegration:
             )
 
         client = unit_app.test_client()
-        with as_admin(client, str(superadmin.id), roles=["superadmin"]):
+        with as_admin(client, str(superadmin.id)):
             response = client.get("/api/users/")
             assert response.status_code == 200
 

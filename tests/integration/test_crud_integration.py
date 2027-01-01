@@ -162,7 +162,7 @@ class TestCRUDIntegration:
                 }
                 response = client.post("/api/products/", json=product_data)
                 # CRUD blueprint returns 200 for POST
-                assert response.status_code == 200
+                assert response.status_code == 201
 
                 data = response.get_json()
                 assert data["name"] == "Test Product"

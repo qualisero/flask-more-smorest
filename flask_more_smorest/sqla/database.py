@@ -13,12 +13,14 @@ import sqlalchemy as sa
 from flask import current_app, g, has_app_context
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import event
+from sqlalchemy.dialects import mysql
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase
 
 if TYPE_CHECKING:
     from flask import Flask
     from sqlalchemy.engine.interfaces import DBAPICursor, Dialect, ExecutionContext
+    from sqlalchemy.sql.type_api import TypeEngine
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +42,17 @@ db: SQLAlchemy = SQLAlchemy(model_class=Base)
 def utcnow() -> dt.datetime:
     """Return the current time as an aware UTC datetime."""
     return dt.datetime.now(dt.UTC)
+
+
+def alembic_render_item(type_: str, obj: Any, autogen_context: Any) -> str | bool:
+    """``render_item`` hook for Alembic: renders :class:`UTCDateTime` with its import.
+
+    Keeps ``DATETIME(6)`` on MySQL and MariaDB in generated migrations.
+    """
+    if isinstance(obj, UTCDateTime):
+        autogen_context.imports.add("import flask_more_smorest.sqla")
+        return "flask_more_smorest.sqla.UTCDateTime()"
+    return False
 
 
 def _as_utc(value: dt.datetime) -> dt.datetime:
@@ -66,6 +79,11 @@ class UTCDateTime(sa.TypeDecorator[dt.datetime]):
         # A timedelta or date keeps its own type, as with sa.DateTime.
         coerced = self.impl_instance.coerce_compared_value(op, value)
         return self if coerced is self.impl_instance else coerced
+
+    def load_dialect_impl(self, dialect: "Dialect") -> "TypeEngine[Any]":
+        if dialect.name in ("mysql", "mariadb"):
+            return dialect.type_descriptor(mysql.DATETIME(fsp=6))
+        return dialect.type_descriptor(self.impl_instance)
 
     def process_bind_param(self, value: Any, dialect: "Dialect") -> Any:
         # None and plain dates pass through.
@@ -240,6 +258,24 @@ def _register_performance_hooks(app: "Flask") -> None:
         _performance_fallback["slow_query_threshold"],
         app.name,
     )
+
+
+def log_slow_queries(engine: sa.Engine, *, seconds: float = 1.0) -> None:
+    """Log a warning for each statement of this engine that takes at least `seconds`."""
+    key = "fms_slow_query_start"
+
+    # A failed statement leaves its start time behind; the next one overwrites it.
+    def start(conn: sa.Connection, *_: object) -> None:
+        conn.info[key] = time.perf_counter()
+
+    def stop(conn: sa.Connection, cursor: object, statement: str, *_: object) -> None:
+        elapsed = time.perf_counter() - conn.info[key]
+        if elapsed >= seconds:
+            # Never the parameters: they hold emails and password hashes.
+            logger.warning("Slow query (%.3fs): %s", elapsed, statement)
+
+    event.listen(engine, "before_cursor_execute", start)
+    event.listen(engine, "after_cursor_execute", stop)
 
 
 def get_request_query_stats() -> dict[str, Any]:

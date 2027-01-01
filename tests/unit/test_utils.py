@@ -10,9 +10,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from flask_more_smorest import BaseModel, BaseSchema, db
 from flask_more_smorest.utils import (
-    check_password_hash,
+    check_password,
     convert_snake_to_camel,
-    generate_password_hash,
+    hash_password,
     validate_password_length,
 )
 
@@ -129,8 +129,8 @@ class TestValidatePasswordLength:
         with pytest.raises(ValidationError):
             validate_password_length("\u4e2d" * 25)
 
-    def test_check_password_hash_long_password_returns_false(self) -> None:
+    def test_check_password_long_password_returns_false(self) -> None:
         """A >72-byte password is rejected even when its first 72 bytes match the hash."""
-        valid_hash = generate_password_hash("a" * 72)
-        assert check_password_hash("a" * 72, valid_hash) is True
-        assert check_password_hash("a" * 73, valid_hash) is False
+        valid_hash = hash_password("a" * 72)
+        assert check_password("a" * 72, valid_hash) is True
+        assert check_password("a" * 73, valid_hash) is False

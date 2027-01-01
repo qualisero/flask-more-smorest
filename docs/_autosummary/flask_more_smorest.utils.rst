@@ -8,9 +8,9 @@ flask\_more\_smorest.utils
 
    .. autosummary::
    
-      check_password_hash
+      check_password
       convert_camel_to_snake
       convert_snake_to_camel
-      generate_password_hash
+      hash_password
       validate_password_length
    

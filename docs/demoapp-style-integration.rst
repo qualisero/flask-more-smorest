@@ -586,7 +586,6 @@ Response:
     {
         "status": "healthy",
         "timestamp": "2026-01-26T18:00:00+00:00",
-        "version": "0.9.2",
         "database": "connected"
     }
 
@@ -651,12 +650,12 @@ are available in ``tests/integration/test_user_demoapp_integration.py``:
             admin.roles.append(UserRole(user=admin, role=BaseRoleEnum.ADMIN))
 
         # Regular user: 403 on admin endpoint
-        with as_user(client, str(user.id)):
+        with as_user(client, user):
             resp = client.get("/api/user/")
             assert resp.status_code == 403
 
         # Admin: 200 on admin endpoint
-        with as_admin(client, str(admin.id)):
+        with as_admin(client, admin):
             resp = client.get("/api/user/")
             assert resp.status_code == 200
 

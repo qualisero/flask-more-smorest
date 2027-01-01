@@ -6,26 +6,54 @@ that includes automatic Marshmallow schema generation and common CRUD operations
 
 import datetime as dt
 import uuid
-from collections.abc import Generator, Iterable
+from collections.abc import Generator, Iterable, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Self, cast
 
 import sqlalchemy as sa
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import (
     DeclarativeMeta,
     Mapped,
     MapperProperty,
+    Session,
     class_mapper,
     make_transient,
     mapped_column,
 )
 from sqlalchemy.orm.state import InstanceState
+from sqlalchemy.sql.base import ExecutableOption
+from sqlalchemy.sql.expression import FunctionElement
 
 from ..error.exceptions import NotFoundError
 from .database import UTCDateTime, db, utcnow
 from .schema import BaseSchema, create_model_schema
 
 type PropertyOrColumn = MapperProperty[Any] | sa.Column[Any]
+
+
+class _UtcNow(FunctionElement[dt.datetime]):
+    """Server-side "now" in UTC, whatever the session time zone."""
+
+    type = sa.DateTime()
+    inherit_cache = True
+
+
+@compiles(_UtcNow)
+def _utc_now_default(element: _UtcNow, compiler: Any, **kw: Any) -> str:
+    return "CURRENT_TIMESTAMP"
+
+
+@compiles(_UtcNow, "mysql")
+@compiles(_UtcNow, "mariadb")
+def _utc_now_mysql(element: _UtcNow, compiler: Any, **kw: Any) -> str:
+    return "(UTC_TIMESTAMP(6))"
+
+
+@compiles(_UtcNow, "sqlite")
+def _utc_now_sqlite(element: _UtcNow, compiler: Any, **kw: Any) -> str:
+    # Microseconds padded to the format SQLAlchemy stores, so that text comparison orders correctly.
+    return "(strftime('%Y-%m-%d %H:%M:%f', 'now') || '000')"
 
 
 class BaseModelMeta(DeclarativeMeta):
@@ -139,7 +167,7 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
         UTCDateTime(),
         nullable=False,
         default=utcnow,
-        server_default=sa.func.now(),
+        server_default=_UtcNow(),
         index=True,  # CRUD INDEX routes order by created_at
         sort_order=10,
     )
@@ -147,7 +175,7 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
         UTCDateTime(),
         nullable=False,
         default=utcnow,
-        server_default=sa.func.now(),
+        server_default=_UtcNow(),
         onupdate=utcnow,
         sort_order=11,
     )
@@ -224,12 +252,19 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
         return normalized
 
     @classmethod
-    def get_by(cls, **kwargs: str | int | uuid.UUID | bool | None) -> Self | None:
+    def get_by(
+        cls,
+        *,
+        session: Session | None = None,
+        options: Sequence[ExecutableOption] = (),
+        **kwargs: str | int | uuid.UUID | bool | None,
+    ) -> Self | None:
         """Get resource by field values.
 
         Converts UUID strings to UUID objects automatically for UUID columns.
 
         Args:
+            options: Loader options for the query, e.g. selectinload()
             **kwargs: Field name and value pairs to filter by
 
         Returns:
@@ -244,12 +279,23 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
         """
         kwargs = cls._normalize_uuid_fields(kwargs)
 
+        s = session or db.session
+        stmt = db.select(cls).filter_by(**kwargs).options(*options)
+        if hasattr(cls, "deleted_at"):
+            stmt = stmt.where(cls.deleted_at.is_(None))  # a marked row counts as missing
+
         # don't automatically flush the session to avoid side effects
-        with db.session.no_autoflush:
-            return db.session.execute(db.select(cls).filter_by(**kwargs)).scalar_one_or_none()
+        with s.no_autoflush:
+            return s.execute(stmt).scalar_one_or_none()
 
     @classmethod
-    def get_by_or_404(cls, **kwargs: str | int | uuid.UUID | bool | None) -> Self:
+    def get_by_or_404(
+        cls,
+        *,
+        session: Session | None = None,
+        options: Sequence[ExecutableOption] = (),
+        **kwargs: str | int | uuid.UUID | bool | None,
+    ) -> Self:
         """Get resource by field values or raise 404.
 
         Args:
@@ -266,13 +312,17 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
         Example:
             >>> user = User.get_by_or_404(email='test@example.com')
         """
-        resource = cls.get_by(**kwargs)
+        # only passed when set, so a get_by override without the keyword keeps working
+        params: dict[str, Any] = {**kwargs, "options": options} if options else dict(kwargs)
+        resource = cls.get_by(session=session, **params)
         if not resource:
-            raise NotFoundError(f"{cls.__name__} with {kwargs} doesn't exist")
+            raise NotFoundError(
+                f"{cls.__name__} with {', '.join(f'{k}={v}' for k, v in kwargs.items())} doesn't exist."
+            )
         return resource
 
     @classmethod
-    def get(cls, id: uuid.UUID | str) -> Self | None:
+    def get(cls, id: uuid.UUID | str, *, session: Session | None = None) -> Self | None:
         """Get resource by ID.
 
         Args:
@@ -284,10 +334,10 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
         Example:
             >>> user = User.get('123e4567-e89b-12d3-a456-426614174000')
         """
-        return cls.get_by(id=id)
+        return cls.get_by(session=session, id=id)
 
     @classmethod
-    def get_or_404(cls, id: uuid.UUID | str) -> Self:
+    def get_or_404(cls, id: uuid.UUID | str, *, session: Session | None = None) -> Self:
         """Get resource by ID or raise 404.
 
         Args:
@@ -302,13 +352,13 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
         Example:
             >>> user = User.get_or_404('123e4567-e89b-12d3-a456-426614174000')
         """
-        resource = cls.get(id)
+        resource = cls.get(id, session=session)
         if not resource:
-            raise NotFoundError(f"{cls.__name__} id {id} doesn't exist")
+            raise NotFoundError(f"{cls.__name__} with id={id} doesn't exist.")
         return resource
 
     @classmethod
-    def check_exists(cls, id: uuid.UUID | str) -> None:
+    def check_exists(cls, id: uuid.UUID | str, *, session: Session | None = None) -> None:
         """Check if resource exists and throw 404 otherwise.
 
         Args:
@@ -317,16 +367,16 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
         Raises:
             NotFoundError: If resource doesn't exist
         """
-        if not cls.get(id):
-            raise NotFoundError(f"{cls.__name__} id {id} doesn't exist")
+        if not cls.get(id, session=session):
+            raise NotFoundError(f"{cls.__name__} with id={id} doesn't exist.")
 
     @classmethod
     @contextmanager
-    def bypass_perms(cls) -> Generator[None]:
+    def bypass_perms(cls, session: Session | None = None) -> Generator[None]:
         """No-op context manager for base class (overridden in perms model)."""
         yield
 
-    def save(self, commit: bool = True) -> Self:
+    def save(self, commit: bool = True, *, session: Session | None = None) -> Self:
         """Save the record: add to session and optionally commit.
 
         Args:
@@ -353,13 +403,14 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
         else:
             self.on_before_update()
 
-        db.session.add(self)
+        s = session or db.session
+        s.add(self)
         if commit:
-            self.commit(is_create=is_new)
+            self.commit(is_create=is_new, session=session)
 
         return self
 
-    def commit(self, is_delete: bool = False, *, is_create: bool | None = None) -> None:
+    def commit(self, is_delete: bool = False, *, is_create: bool | None = None, session: Session | None = None) -> None:
         """Commit the session and call appropriate lifecycle hooks.
 
         Args:
@@ -370,7 +421,8 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
             state = cast(InstanceState[Any], sa.inspect(self))
             is_create = getattr(state, "pending", False) and not getattr(state, "deleted", False)
 
-        db.session.commit()
+        s = session or db.session
+        s.commit()
         if is_create:
             self.on_after_create()
         elif is_delete:
@@ -378,7 +430,9 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
         else:
             self.on_after_update()
 
-    def update(self, commit: bool = True, **kwargs: str | int | float | bool | bytes | None) -> None:
+    def update(
+        self, commit: bool = True, *, session: Session | None = None, **kwargs: str | int | float | bool | bytes | None
+    ) -> None:
         """Update model fields using key-value pairs.
 
         Supports updating relationships and recursively checks create permissions
@@ -412,14 +466,16 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
                 if key in mapper.relationships and mapper.relationships[key].uselist:
                     # Clean up relationships first:
                     setattr(self, key, [])
-                    db.session.flush()
+                    (session or db.session).flush()
                 setattr(self, key, val)
             else:
                 raise AttributeError(f"{self.__class__.__name__} has no attribute {key}")
-        self.save(commit=commit)
+        self.save(commit=commit, session=session)
 
-    def delete(self, commit: bool = True) -> None:
+    def delete(self, commit: bool = True, *, session: Session | None = None) -> None:
         """Delete the record from the database.
+
+        A model with ``soft_delete()`` is marked instead of removed.
 
         Args:
             commit: Whether to commit the transaction (default: True)
@@ -431,14 +487,21 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
             >>> user = User.get(user_id)
             >>> user.delete()
         """
+        soft_delete = getattr(self, "soft_delete", None)
+        if soft_delete is not None:
+            soft_delete()
+            self.save(commit=commit, session=session)
+            return
+
+        s = session or db.session
         # Refresh state if this instance is bound to the session; ignore otherwise.
-        if self in db.session:
-            db.session.refresh(self)
+        if self in s:
+            s.refresh(self)
 
         self.on_before_delete()
-        db.session.delete(self)
+        s.delete(self)
         if commit:
-            self.commit(is_delete=True, is_create=False)
+            self.commit(is_delete=True, is_create=False, session=session)
 
     def get_clone(self) -> Self:
         """Return a copy of the object with a new ID.

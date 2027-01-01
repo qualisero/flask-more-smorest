@@ -7,7 +7,6 @@ with Marshmallow schemas.
 
 import enum
 import logging
-import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -19,10 +18,10 @@ from flask.views import MethodView
 from flask_smorest import Blueprint
 from flask_sqlalchemy.session import Session
 from marshmallow import RAISE, Schema
-from marshmallow_sqlalchemy import SQLAlchemySchema
-from sqlalchemy.orm import scoped_session
+from sqlalchemy.orm import scoped_session, selectinload
 
 from flask_more_smorest.sqla.base_model import BaseModel
+from flask_more_smorest.sqla.schema import crud_schemas
 
 from ..utils import convert_snake_to_camel
 from .blueprint_operationid import BlueprintOperationIdMixin
@@ -178,7 +177,7 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
             Applied after methods resolution. Useful when using dict-style
             methods to disable specific defaults.
         max_page_size: Largest ``page_size`` a client may ask for. A larger one, or
-            0 (all rows), gives a 422. Defaults to None: no maximum.
+            0 (all rows), gives a 422. Defaults to 100; None means no maximum.
         order_by: Order of the INDEX rows, as accepted by ``Select.order_by``
             (e.g. ``[Product.name]``). Defaults to ``created_at``. The primary
             key is always appended, so that pages never overlap.
@@ -267,7 +266,7 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
         url_defaults: dict[str, Any] | None = None,
         root_path: str | None = None,
         cli_group: str | None = None,
-        max_page_size: int | None = None,
+        max_page_size: int | None = 100,
     ) -> None:
         """Initialize CRUD blueprint with model and schema configuration."""
         if db_session is None:
@@ -277,7 +276,9 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
         else:
             self._db_session = db_session
 
-        if max_page_size is not None and not 1 <= (default_page_size or 0) <= max_page_size:
+        # The untouched default of 100 must not refuse default_page_size=None (no pagination).
+        unpaginated = default_page_size is None and max_page_size == 100
+        if not unpaginated and max_page_size is not None and not 1 <= (default_page_size or 0) <= max_page_size:
             raise ValueError("max_page_size needs a default_page_size between 1 and max_page_size")
         self._default_page_size = default_page_size
         self._max_page_size = max_page_size
@@ -539,19 +540,17 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
             context=f"{method.value} method",
         )
 
-    def _prepare_update_schema(
-        self, config: CRUDConfig
-    ) -> Schema | type[Schema] | SQLAlchemySchema[Any] | type[SQLAlchemySchema[Any]]:
+    def _prepare_update_schema(self, config: CRUDConfig) -> type[Schema]:
         """Create update schema for PATCH operations.
 
         If an explicit arg_schema is provided in PATCH method config, it's used.
-        Otherwise, creates a partial version of the default schema.
+        Otherwise the Update schema derived from the blueprint's schema.
 
         Args:
             config: Configuration object
 
         Returns:
-            Update schema instance or class
+            Update schema class
         """
         patch_config = config.methods.get(CRUDMethod.PATCH, {})
         update_schema_arg = patch_config.get("arg_schema")
@@ -564,16 +563,7 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
                 context="PATCH arg_schema",
             )
 
-        # Create partial schema from default
-        # NOTE: the following will trigger a warning in apispec if no custom resolver is set
-        update_schema = config.schema_cls(partial=True)
-        if isinstance(update_schema, SQLAlchemySchema):
-            # marshmallow-sqlalchemy exposes load_instance only through Meta, which is
-            # fixed when the class is built; this is the only way to turn it off on an
-            # already-instantiated partial schema.
-            update_schema._load_instance = False  # pyright: ignore[reportPrivateUsage]
-
-        return update_schema
+        return crud_schemas(config.schema_cls)[2]
 
     def _register_crud_routes(
         self,
@@ -590,7 +580,9 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
         if id_type.startswith("char"):
             id_type = "uuid"
         model_cls: type[BaseModel] = config.model_cls
-        schema_cls: type[Schema] = config.schema_cls
+        read_schema, create_schema, _ = crud_schemas(config.schema_cls)
+        related = getattr(model_cls, "__schema_relationships__", ())
+        load_related = [selectinload(getattr(model_cls, name)) for name in related]
 
         if CRUDMethod.INDEX in config.methods or CRUDMethod.POST in config.methods:
             # The index view is built here, outside the class body, and stashed in
@@ -599,7 +591,7 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
             index_views: dict[str, Any] = {}
 
             if CRUDMethod.INDEX in config.methods:
-                index_schema_candidate = config.methods[CRUDMethod.INDEX].get("schema", schema_cls)
+                index_schema_candidate = config.methods[CRUDMethod.INDEX].get("schema", read_schema)
                 index_schema_class = self._resolve_schema_class(
                     index_schema_candidate, config=config, method=CRUDMethod.INDEX
                 )
@@ -627,6 +619,8 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
 
                     stmts = get_statements_from_filters(filters, model=model_cls)
                     base_query = sa.select(model_cls).filter_by(**kwargs).filter(*stmts)
+                    if hasattr(model_cls, "deleted_at"):
+                        base_query = base_query.where(model_cls.deleted_at.is_(None))
 
                     per_row_check = False
                     if issubclass(model_cls, BasePermsModel):
@@ -642,7 +636,7 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
                                 per_row_check = True
 
                     # base_query stays unordered for the count below.
-                    ordered_query = base_query.order_by(*index_order)
+                    ordered_query = base_query.order_by(*index_order).options(*load_related)
 
                     if per_row_check:
                         # No SQL criterion: filter in Python before paginating so item_count and
@@ -694,13 +688,13 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
             # arg_schema drives the request input, schema drives the response output.
             post_config = config.methods.get(CRUDMethod.POST, {})
             post_input_schema = self._resolve_schema_class(
-                post_config.get("arg_schema") or post_config.get("schema", schema_cls),
+                post_config.get("arg_schema") or post_config.get("schema", create_schema),
                 config=config,
                 method=CRUDMethod.POST,
             )
             # The response schema is passed through untouched, as GET and PATCH do,
             # so a configured Schema instance keeps its options (many=True, etc.).
-            post_response_schema = post_config.get("schema", schema_cls)
+            post_response_schema = post_config.get("schema", read_schema)
 
             class GenericIndex(MethodView):
                 """Index/Post endpoints."""
@@ -711,7 +705,7 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
                 if CRUDMethod.POST in config.methods:
 
                     @self.arguments(post_input_schema)
-                    @self.response(HTTPStatus.OK, post_response_schema)
+                    @self.response(HTTPStatus.CREATED, post_response_schema)
                     @self.doc(
                         responses={
                             HTTPStatus.NOT_FOUND: {"description": f"{config.name} resource not found"},
@@ -722,7 +716,7 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
                     def post(
                         _self,
                         new_object: BaseModel | dict[str, Any],
-                        **kwargs: str | int | float | bool | bytes | None,
+                        **kwargs: Any,
                     ) -> BaseModel:
                         """Create and return new resource.
 
@@ -778,11 +772,13 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
                 )
                 @self.response(
                     HTTPStatus.OK,
-                    config.methods[CRUDMethod.GET].get("schema", schema_cls),
+                    config.methods[CRUDMethod.GET].get("schema", read_schema),
                 )
                 def get(_self, **kwargs: Any) -> BaseModel:
                     """Fetch resource by ID."""
                     kwargs[config.res_id_name] = kwargs.pop(config.res_id_param_name)
+                    if load_related:
+                        kwargs["options"] = load_related
                     return model_cls.get_by_or_404(**kwargs)
 
             if CRUDMethod.PATCH in config.methods:
@@ -797,9 +793,9 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
                 )
                 @self.response(
                     HTTPStatus.OK,
-                    config.methods[CRUDMethod.PATCH].get("schema", schema_cls),
+                    config.methods[CRUDMethod.PATCH].get("schema", read_schema),
                 )
-                def patch(_self, payload: dict[str, Any], **kwargs: str | int | uuid.UUID | bool | None) -> BaseModel:
+                def patch(_self, payload: dict[str, Any], **kwargs: Any) -> BaseModel:
                     """Update resource."""
                     kwargs[config.res_id_name] = kwargs.pop(config.res_id_param_name)
                     res = model_cls.get_by_or_404(**kwargs)
@@ -810,7 +806,7 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
 
                 @self.response(HTTPStatus.NO_CONTENT, description=f"{config.name} deleted")
                 @self.doc(operationId=f"delete{config.model_name}")
-                def delete(_self, **kwargs: str | int | uuid.UUID | bool | None) -> tuple[str, int]:
+                def delete(_self, **kwargs: Any) -> tuple[str, int]:
                     """Delete resource."""
                     kwargs[config.res_id_name] = kwargs.pop(config.res_id_param_name)
                     res = model_cls.get_by_or_404(**kwargs)

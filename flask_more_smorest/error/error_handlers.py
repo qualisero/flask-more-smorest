@@ -163,7 +163,7 @@ def handle_data_error(e: DataError) -> "Response":
     code = next((arg for arg in getattr(e.orig, "args", ())[:1] if isinstance(arg, int)), None)
     logger.warning("Data error (%s, code=%s) in %s", type(e.orig).__name__, code, request.endpoint)
     logger.debug("Data error detail: %s", e)
-    return UnprocessableEntity(fields={}, message="A value is out of range or too long").make_error_response()
+    return UnprocessableEntity(fields={}, message="A value is out of range or too long.").make_error_response()
 
 
 def handle_db_exception(e: DatabaseError) -> "Response":

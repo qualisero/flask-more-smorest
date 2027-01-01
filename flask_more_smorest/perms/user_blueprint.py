@@ -9,6 +9,9 @@ from flask_jwt_extended import create_access_token
 
 from ..crud.crud_blueprint import CRUDMethod, MethodConfig, MethodConfigMapping
 from ..error import UnauthorizedError
+from ..sqla.database import utcnow
+from ..sqla.schema import crud_schemas
+from ..utils import check_password, dummy_hash
 from .perms_blueprint import PermsBlueprint
 
 if TYPE_CHECKING:
@@ -176,17 +179,18 @@ class UserBlueprint(PermsBlueprint):
 
             # Make sure user_model_cls is a subclass of AbstractUser
             if not issubclass(user_model_cls, AbstractUser):
-                raise UnauthorizedError("Invalid user model for login")
+                raise UnauthorizedError("Invalid user model for login.")
 
             # Use bypass_perms since this is a public endpoint without auth
             with user_model_cls.bypass_perms():
                 user = user_model_cls.get_by(email=data["email"])
 
-            if not user or not user.is_password_correct(data["password"]):
-                raise UnauthorizedError("Invalid email or password")
+            password_ok = check_password(data["password"], user.password_hash if user else dummy_hash())
+            if user is None or not password_ok:
+                raise UnauthorizedError("Invalid email or password.")
 
             if not user.is_enabled:
-                raise UnauthorizedError("Account is disabled")
+                raise UnauthorizedError("Account is disabled.")
 
             # Check domain access if domain is specified in login data
             if domain_name := data.get("domain"):
@@ -205,13 +209,17 @@ class UserBlueprint(PermsBlueprint):
             # Run custom validation hook
             self._validate_login(user, data)
 
+            if hasattr(user, "last_login_at"):
+                with user_model_cls.bypass_perms():
+                    user.update(last_login_at=utcnow())
+
             access_token = create_access_token(identity=user.id)
 
             return {"access_token": access_token, "token_type": "bearer"}
 
     def _register_current_user_endpoint(self) -> None:
         """Register the current user profile endpoint."""
-        user_schema_cls: type[Schema] = self._config.schema_cls
+        user_schema_cls: type[Schema] = crud_schemas(self._config.schema_cls)[0]
 
         @self.route("/me", methods=["GET"])
         @self.response(HTTPStatus.OK, user_schema_cls)
@@ -222,6 +230,6 @@ class UserBlueprint(PermsBlueprint):
 
             user = get_current_user()
             if not user or not user.id:
-                raise UnauthorizedError("Not authenticated")
+                raise UnauthorizedError("Not authenticated.")
 
             return user

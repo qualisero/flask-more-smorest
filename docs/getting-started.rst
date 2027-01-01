@@ -205,7 +205,6 @@ A built-in health check endpoint is available at ``/health`` for load balancers 
    {
      "status": "healthy",
      "timestamp": "2026-01-11T08:30:00+00:00",
-     "version": "0.6.0",
      "database": "connected"
    }
 

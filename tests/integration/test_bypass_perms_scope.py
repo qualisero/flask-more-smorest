@@ -22,7 +22,7 @@ def user_model() -> type[AbstractUser]:
     """Define the user model dynamically to avoid import-side effects."""
 
     class ScopeUser(AbstractUser):
-        __tablename__ = "user"
+        __tablename__ = "users"
 
     return ScopeUser
 

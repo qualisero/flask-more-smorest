@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from typing import TYPE_CHECKING, Any
+
+import sqlalchemy as sa
+from flask import has_app_context
 
 if TYPE_CHECKING:
     from flask.testing import FlaskClient
@@ -44,9 +47,7 @@ def clear_registration() -> None:
 
 
 @contextmanager
-def as_user(
-    client: FlaskClient, user_id: str | uuid.UUID, additional_claims: dict[str, Any] | None = None
-) -> Generator[None]:
+def as_user(client: FlaskClient, user: Any, additional_claims: dict[str, Any] | None = None) -> Generator[None]:
     """Context manager to set JWT authentication for a user in test requests.
 
     This simplifies testing authenticated endpoints by automatically setting
@@ -54,7 +55,7 @@ def as_user(
 
     Args:
         client: Flask test client
-        user_id: User ID to authenticate as (string or UUID)
+        user: User to authenticate as, or its id (string or UUID)
         additional_claims: Optional additional JWT claims to include in the token
 
     Yields:
@@ -73,7 +74,7 @@ def as_user(
             user.save()
 
             # Test authenticated endpoint
-            with as_user(client, user.id):
+            with as_user(client, user):
                 response = client.get("/api/users/me/")
                 assert response.status_code == 200
                 assert response.json["email"] == "test@example.com"
@@ -92,6 +93,8 @@ def as_user(
         within the context.
     """
     from flask_jwt_extended import create_access_token
+
+    user_id = getattr(user, "id", user)
 
     # Create token with user identity
     token = create_access_token(identity=str(user_id), additional_claims=additional_claims or {})
@@ -112,79 +115,41 @@ def as_user(
 
 
 @contextmanager
-def as_admin(
-    client: FlaskClient,
-    user_id: str | uuid.UUID,
-    additional_claims: dict[str, Any] | None = None,
-    roles: list[str] | None = None,
-) -> Generator[None]:
-    """Context manager to set JWT authentication for an admin user in test requests.
-
-    This is a convenience wrapper around :func:`as_user` that automatically adds
-    admin role claims to the JWT token.
+def as_admin(client: FlaskClient, user: Any, additional_claims: dict[str, Any] | None = None) -> Generator[None]:
+    """Like :func:`as_user`, but refuse a user who is not an admin.
 
     Args:
         client: Flask test client
-        user_id: Admin user ID to authenticate as (string or UUID)
+        user: Admin user to authenticate as, or its id (string or UUID)
         additional_claims: Optional additional JWT claims to include in the token
-        roles: List of roles to assign (default: ["admin"]). Use ["superadmin"]
-            for superadmin privileges.
 
     Yields:
         None
+
+    Raises:
+        ValueError: The user does not exist or does not have the admin role.
 
     Example:
 
     .. code-block:: python
 
-        from flask_more_smorest import User
-        from flask_more_smorest.testing import as_admin
-        from flask_more_smorest.perms.models.defaults import UserRole, BaseRoleEnum
-
-        def test_admin_endpoint(client, db_session):
-            # Create admin user
-            admin = User(email="admin@example.com", password="password123")
-            admin.save()
-            admin.roles.append(UserRole(user=admin, role=BaseRoleEnum.ADMIN))
-
-            # Test admin-only endpoint
-            with as_admin(client, admin.id):
-                response = client.get("/api/users/")
-                assert response.status_code == 200
-
-    Example with superadmin:
-
-    .. code-block:: python
-
-        admin.roles.append(UserRole(user=admin, role=BaseRoleEnum.SUPERADMIN))
-
-        with as_admin(client, admin.id, roles=["superadmin"]):
-            response = client.delete("/api/users/123/")
-            assert response.status_code == 204
-
-    Note:
-        This context manager sets client.environ_base with the authorization header.
-        The Flask test client will include these headers in all requests made
-        within the context.
+        with as_admin(client, admin):
+            assert client.get("/api/users/").status_code == 200
     """
-    from flask_jwt_extended import create_access_token
+    from .perms.user_registry import get_user_model
+    from .sqla import db
 
-    # Merge roles into additional_claims
-    merged_claims = {**(additional_claims or {}), "roles": roles or ["admin"]}
-
-    # Create token with admin claims
-    token = create_access_token(identity=str(user_id), additional_claims=merged_claims)
-
-    # Set authorization header for all requests within context
-    # Note: Flask test client environ_base uses HTTP_ prefix for headers
-    headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
-
-    # Save original environ_base and set new one with auth header
-    original_environ_base = client.environ_base
-    client.environ_base = {**(original_environ_base or {}), **headers}
+    # Push a context only when the test has none: its session sees flushed, uncommitted users.
+    with nullcontext() if has_app_context() else client.application.app_context():
+        user_model = get_user_model()
+        key = sa.inspect(user).identity[0] if isinstance(user, user_model) else uuid.UUID(str(user))
+        record = db.session.get(user_model, key)
+        if record is None or not record.is_admin:
+            raise ValueError("as_admin needs a user with the admin role")
+        context = as_user(client, record.id, additional_claims)
+        context.__enter__()  # the token needs the app context, the header does not
 
     try:
         yield
     finally:
-        # Restore original environ_base
-        client.environ_base = original_environ_base
+        context.__exit__(None, None, None)

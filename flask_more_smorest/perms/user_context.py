@@ -28,14 +28,18 @@ else:  # pragma: no cover - runtime placeholder
 
 
 @overload
-def get_current_user() -> AbstractUser | None: ...
+def get_current_user(*, session: object = None) -> AbstractUser | None: ...
 
 
 @overload
-def get_current_user[UserT: "AbstractUser"](user_type: type[UserT]) -> UserT | None: ...
+def get_current_user[UserT: "AbstractUser"](user_type: type[UserT], *, session: object = None) -> UserT | None: ...
 
 
-def get_current_user[UserT: "AbstractUser"](user_type: type[UserT] | None = None) -> UserT | AbstractUser | None:
+def get_current_user[UserT: "AbstractUser"](
+    user_type: type[UserT] | None = None,
+    *,
+    session: object = None,  # accepted for the shared design; FMS uses db.session
+) -> UserT | AbstractUser | None:
     """Get the current authenticated user.
 
     Resolution order:

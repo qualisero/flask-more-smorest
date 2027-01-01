@@ -7,6 +7,7 @@ import datetime as dt
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
+from ...sqla.database import UTCDateTime
 from ..base_perms_model import BasePermsModel
 from ..model_mixins import UserOwnershipMixin
 
@@ -32,12 +33,12 @@ class AbstractToken(UserOwnershipMixin, BasePermsModel):
 
             token: Mapped[str] = mapped_column(db.String(1024), nullable=False)
             description: Mapped[str | None] = mapped_column(db.String(64), nullable=True)
-            expires_at: Mapped[sa.DateTime | None] = mapped_column(sa.DateTime(), nullable=True)
+            expires_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime(), nullable=True)
             revoked: Mapped[bool] = mapped_column(db.Boolean(), nullable=False, default=False)
-            revoked_at: Mapped[sa.DateTime | None] = mapped_column(sa.DateTime(), nullable=True)
+            revoked_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
             # Optional: custom fields
-            last_used_at: Mapped[sa.DateTime | None] = mapped_column(sa.DateTime(), nullable=True)
+            last_used_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime(), nullable=True)
             ip_address: Mapped[str | None] = mapped_column(db.String(45), nullable=True)
     """
 
@@ -49,6 +50,6 @@ class AbstractToken(UserOwnershipMixin, BasePermsModel):
 
     token: Mapped[str] = mapped_column(sa.String(1024), nullable=False)
     description: Mapped[str | None] = mapped_column(sa.String(64), nullable=True)
-    expires_at: Mapped[dt.datetime | None] = mapped_column(sa.DateTime(), nullable=True)
+    expires_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     revoked: Mapped[bool] = mapped_column(sa.Boolean(), nullable=False, default=False)
-    revoked_at: Mapped[dt.datetime | None] = mapped_column(sa.DateTime(), nullable=True)
+    revoked_at: Mapped[dt.datetime | None] = mapped_column(UTCDateTime(), nullable=True)

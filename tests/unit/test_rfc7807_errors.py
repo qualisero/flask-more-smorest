@@ -13,7 +13,7 @@ from flask_more_smorest.error.exceptions import (
     NotFoundError,
     UnauthorizedError,
     UnprocessableEntity,
-    _get_error_type_uri,
+    get_error_type_uri,
 )
 
 
@@ -67,7 +67,7 @@ def test_rfc7807_type_uri() -> None:
     app.config["TESTING"] = True
 
     with app.app_context():
-        uri = _get_error_type_uri("not_found_error")
+        uri = get_error_type_uri("not_found_error")
         assert uri == "/errors/not_found_error"
 
 
@@ -78,7 +78,7 @@ def test_rfc7807_custom_type_base_url() -> None:
     app.config["ERROR_TYPE_BASE_URL"] = "https://api.example.com/errors"
 
     with app.app_context():
-        uri = _get_error_type_uri("not_found_error")
+        uri = get_error_type_uri("not_found_error")
         assert uri == "https://api.example.com/errors/not_found_error"
 
 

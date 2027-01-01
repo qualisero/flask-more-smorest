@@ -169,7 +169,7 @@ from alembic import context
 
 # Import your application and models here
 from flask import current_app
-from flask_more_smorest.sqla import db
+from flask_more_smorest.sqla import alembic_render_item, db
 
 # this is the Alembic Config object
 config = context.config
@@ -188,6 +188,7 @@ def run_migrations_offline() -> None:
     context.configure(
         url=url,
         target_metadata=target_metadata,
+        render_item=alembic_render_item,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -212,6 +213,7 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
+            render_item=alembic_render_item,
             process_revision_directives=process_revision_directives,
         )
 

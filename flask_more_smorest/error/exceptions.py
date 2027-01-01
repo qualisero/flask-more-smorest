@@ -48,7 +48,7 @@ def _is_debug_mode() -> bool:
     return current_app.debug or current_app.testing
 
 
-def _get_error_type_uri(error_code: str) -> str:
+def get_error_type_uri(error_code: str) -> str:
     """Generate the RFC 7807 'type' URI for an error.
 
     Can be configured to point to actual documentation.
@@ -116,7 +116,7 @@ class ApiException(Exception):
             if self.MESSAGE_PREFIX:
                 self.message = self.MESSAGE_PREFIX
             else:
-                self.message = f"Exception: {self}"
+                self.message = f"{self.TITLE}."
         else:
             if self.MESSAGE_PREFIX:
                 self.message = f"{self.MESSAGE_PREFIX}: {message}"
@@ -241,7 +241,7 @@ class ApiException(Exception):
             Flask Response object with problem details
         """
         problem: dict[str, Any] = {
-            "type": _get_error_type_uri(self.error_code()),
+            "type": get_error_type_uri(self.error_code()),
             "title": self.TITLE,
             "status": int(self.HTTP_STATUS_CODE),
             "detail": self.message,
@@ -350,8 +350,7 @@ class ForbiddenError(ApiException):
             message = f"Cannot {operation} {resource_type}"
             if resource_id is not None:
                 message += f" (id={resource_id})"
-            if reason:
-                message += f": {reason}"
+            message += "."
 
         # Rollback database session
         from ..sqla import db
@@ -410,13 +409,13 @@ class UnprocessableEntity(ApiException):
     TITLE = "Validation Error"
     HTTP_STATUS_CODE = HTTPStatus.UNPROCESSABLE_ENTITY
 
-    fields: dict[str, str]
+    fields: dict[str, Any]
     location: str | None
     valid_data: dict[str, str | int | bool] | None
 
     def __init__(
         self,
-        fields: dict[str, str],
+        fields: Mapping[str, Any] | None = None,
         location: str = "json",
         message: str | None = None,
         valid_data: dict[str, str | int | bool] | None = None,
@@ -425,17 +424,17 @@ class UnprocessableEntity(ApiException):
         """Initialize the UnprocessableEntity exception.
 
         Args:
-            fields: Dictionary mapping field names to error messages
+            fields: Field names mapped to a message, a list of messages or a nested map
             location: Where the error occurred (default: "json")
-            message: Overall error message (default: "Invalid input data")
+            message: Overall error message (default: "Invalid input data.")
             valid_data: Data that passed validation
             **kwargs: Additional debug_context information
         """
-        self.fields = fields
+        self.fields = dict(fields or {})
         self.location = location
         self.valid_data = valid_data
         if message is None:
-            message = "Invalid input data"
+            message = "Invalid input data."
         super().__init__(message, **kwargs)
 
     def make_error_response(self) -> "Response":
@@ -448,12 +447,15 @@ class UnprocessableEntity(ApiException):
             Flask Response object with validation error details
         """
         problem: dict[str, Any] = {
-            "type": _get_error_type_uri(self.error_code()),
+            "type": get_error_type_uri(self.error_code()),
             "title": self.TITLE,
             "status": int(self.HTTP_STATUS_CODE),
             "detail": self.message,
-            "errors": {self.location: {field: [msg] for field, msg in self.fields.items()}},
         }
+        if self.fields:
+            problem["errors"] = {
+                self.location: {k: v if isinstance(v, Mapping | list) else [v] for k, v in self.fields.items()}
+            }
 
         if has_request_context():
             problem["instance"] = request.path

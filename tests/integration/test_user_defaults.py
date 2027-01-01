@@ -227,8 +227,9 @@ def test_defaults_cascade_delete(app: Flask, db_session: None) -> None:
     db.session.add_all([role, token, setting])
     db.session.commit()
 
-    # Authenticate as the user to perform delete operation
-    jwt_token = create_access_token(identity=str(user.id))
+    # Another admin deletes: nobody may delete their own account
+    admin = _create_user_with_role("admin@example.com", BaseRoleEnum.ADMIN)
+    jwt_token = create_access_token(identity=str(admin.id))
     with app.test_request_context(headers={"Authorization": f"Bearer {jwt_token}"}):
         user.delete(commit=True)
 
@@ -236,7 +237,7 @@ def test_defaults_cascade_delete(app: Flask, db_session: None) -> None:
     remaining_tokens = db.session.query(Token).count()
     remaining_settings = db.session.query(UserSetting).count()
 
-    assert remaining_roles == 0
+    assert remaining_roles == 1
     assert remaining_tokens == 0
     assert remaining_settings == 0
 
@@ -751,7 +752,8 @@ def test_users_cannot_take_over_related_rows(user_client: FlaskClient, field: st
     row = getattr(admin, field)[0]
 
     resp = user_client.patch(f"/api/users/{user.id}", headers=_login(user_client, user), json={field: [str(row.id)]})
-    assert resp.status_code == 422
+    # `roles` is a list of names and nobody changes their own; the others are not write fields
+    assert resp.status_code == (403 if field == "roles" else 422)
     db.session.refresh(row)
     assert row.user_id == admin.id
 
@@ -762,7 +764,7 @@ def test_to_many_relationships_are_read_only_unless_declared(user_client: FlaskC
     class RolesSchema(User.Schema):
         roles = auto_field(dump_only=False)
 
-    assert {"roles", "settings", "tokens"} <= User.Schema().dump_fields.keys() - User.Schema().load_fields.keys()
+    assert not {"roles", "settings", "tokens"} & User.Schema().fields.keys()
     assert "roles" in RolesSchema().load_fields
 
 
@@ -772,7 +774,7 @@ def test_generated_user_schema_never_returns_the_password(user_client: FlaskClie
     from flask_more_smorest.sqla import BaseSchema
 
     class DeclaredSchema(User.Schema):
-        password = auto_field()
+        password_hash = auto_field()
 
     class OwnMetaSchema(User.Schema):
         class Meta:
@@ -780,7 +782,7 @@ def test_generated_user_schema_never_returns_the_password(user_client: FlaskClie
 
     class FieldListSchema(User.Schema):
         class Meta:
-            fields = ("email", "password")
+            fields = ("email", "password_hash")
 
     class HandWrittenSchema(BaseSchema):
         class Meta:
@@ -788,10 +790,10 @@ def test_generated_user_schema_never_returns_the_password(user_client: FlaskClie
 
     user = _create_user_with_role("user@example.com")
     for schema in (User.Schema(), DeclaredSchema(), OwnMetaSchema(), FieldListSchema(), HandWrittenSchema()):
-        assert "password" in schema.load_fields
+        assert "password_hash" not in schema.load_fields
         dumped = cast(dict[str, Any], schema.dump(user))
         assert dumped["email"] == "user@example.com"
-        assert "password" not in dumped
+        assert "password_hash" not in dumped
 
 
 # ============================================================================
@@ -823,7 +825,7 @@ def test_admin_cannot_raise_their_own_role(role_client: FlaskClient) -> None:
     # A plain role for themselves is allowed; the row must not then approve its own change.
     payload = {"user_id": str(admin.id), "_role": "USER", "domain_id": None}
     resp = role_client.post("/role/", headers=headers, json=payload)
-    assert resp.status_code == 200
+    assert resp.status_code == 201
     url = f"/role/{resp.get_json()['id']}"
 
     for role in ("SUPERADMIN", "ADMIN"):

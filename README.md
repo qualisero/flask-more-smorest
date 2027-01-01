@@ -263,7 +263,6 @@ curl http://localhost:5000/health
 {
   "status": "healthy",
   "timestamp": "2026-01-11T08:30:00+00:00",
-  "version": "0.9.2",
   "database": "connected"
 }
 ```
@@ -323,7 +322,7 @@ with User.bypass_perms():
     user.save()
 
 # Test authenticated endpoint
-with as_user(client, str(user.id)):
+with as_user(client, user):
     response = client.get("/api/users/me/")
     assert response.status_code == 200
 
@@ -331,7 +330,7 @@ with as_user(client, str(user.id)):
 admin = User(email="admin@example.com", password="password123")
 admin.roles.append(UserRole(user=admin, role=BaseRoleEnum.ADMIN))
 
-with as_admin(client, str(admin.id)):
+with as_admin(client, admin):
     response = client.get("/api/users/")
     assert response.status_code == 200
 ```

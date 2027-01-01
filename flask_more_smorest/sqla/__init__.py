@@ -5,7 +5,7 @@ including the database instance, base model, schema utilities, and migration too
 """
 
 from .base_model import BaseModel
-from .database import UTCDateTime, db, get_request_query_stats, init_db
+from .database import UTCDateTime, alembic_render_item, db, get_request_query_stats, init_db, log_slow_queries
 from .migrations import (
     create_migration,
     downgrade_database,
@@ -18,6 +18,7 @@ __all__ = [
     "BaseModel",
     "BaseSchema",
     "UTCDateTime",
+    "alembic_render_item",
     "create_migration",
     "create_model_schema",
     "db",
@@ -25,5 +26,6 @@ __all__ = [
     "get_request_query_stats",
     "init_db",
     "init_migrations",
+    "log_slow_queries",
     "upgrade_database",
 ]
