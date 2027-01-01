@@ -107,8 +107,6 @@ Complete Example
         - ProfileMixin: first_name, last_name, display_name, avatar_url
         - SoftDeleteMixin: deleted_at, is_deleted, soft_delete(), restore()
         """
-        __tablename__ = "user"
-
         # Custom fields
         profile_pic_id: Mapped[uuid.UUID | None] = mapped_column(
             sa.Uuid(as_uuid=True), nullable=True
@@ -164,11 +162,11 @@ Complete Example
         __tablename__ = "invite"
 
         recipient_user_id: Mapped[uuid.UUID] = mapped_column(
-            sa.Uuid(as_uuid=True), sa.ForeignKey("user.id"), nullable=True
+            sa.Uuid(as_uuid=True), sa.ForeignKey("users.id"), nullable=True
         )
         recipient_email: Mapped[str] = mapped_column(sa.String(1024), nullable=False)
         sender_user_id: Mapped[uuid.UUID] = mapped_column(
-            sa.Uuid(as_uuid=True), sa.ForeignKey("user.id"), nullable=False
+            sa.Uuid(as_uuid=True), sa.ForeignKey("users.id"), nullable=False
         )
         token: Mapped[str | None] = mapped_column(sa.String(1024), nullable=True)
         token_used: Mapped[bool] = mapped_column(sa.Boolean(), nullable=False, default=False)
@@ -678,7 +676,7 @@ If you're migrating from an existing user system to FMS:
         # Your existing fields
         existing_field: Mapped[str] = mapped_column(db.String(100))
 
-        # FMS will add: email, password, is_enabled, roles, settings, tokens
+        # FMS will add: email, password_hash, is_enabled, roles, settings, tokens
 
 **Step 2: Register with init_fms**
 

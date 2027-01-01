@@ -10,6 +10,7 @@ from flask_jwt_extended import create_access_token
 
 from flask_more_smorest import Api, UserBlueprint, check_password, db, hash_password
 from flask_more_smorest.perms.models import defaults as defaults_module
+from flask_more_smorest.utils import dummy_hash
 
 
 @pytest.fixture
@@ -89,7 +90,28 @@ def test_unknown_email_checks_dummy_hash(client: FlaskClient) -> None:
     with patch("flask_more_smorest.perms.user_blueprint.check_password", return_value=True) as check:
         resp = _login(client, "nobody@example.com")
     assert resp.status_code == 401
-    check.assert_called_once()
+    check.assert_called_once_with("secret", dummy_hash())
+
+
+def test_user_without_hash_refused(client: FlaskClient, unit_app: Flask) -> None:
+    _user(unit_app, "a@example.com")
+    with unit_app.app_context():
+        db.session.execute(db.update(defaults_module.User).values(password_hash=None))
+        db.session.commit()
+    with patch("flask_more_smorest.perms.user_blueprint.check_password", return_value=True) as check:
+        assert _login(client, "a@example.com").status_code == 401
+    check.assert_called_once_with("secret", dummy_hash())
+
+
+def test_login_uses_is_password_correct(client: FlaskClient, unit_app: Flask) -> None:
+    _user(unit_app, "a@example.com")
+
+    def only_other(self: defaults_module.User, password: str) -> bool:
+        return password == "other"
+
+    with patch.object(defaults_module.User, "is_password_correct", only_other):
+        assert _login(client, "a@example.com", "other").status_code == 200
+        assert _login(client, "a@example.com").status_code == 401
 
 
 def test_login_sets_last_login_at(client: FlaskClient, unit_app: Flask) -> None:

@@ -4,6 +4,7 @@ import logging
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import wraps
 from typing import Any, Self, cast
 
 import sqlalchemy as sa
@@ -22,6 +23,22 @@ logger = logging.getLogger(__name__)
 
 # Per thread and task, so a bypass never covers another request.
 _bypassed: ContextVar[frozenset[type]] = ContextVar("flask_more_smorest_bypassed", default=frozenset())
+
+
+def rollback_session_on_refusal[**P, R](method: Callable[P, R]) -> Callable[P, R]:
+    """Roll back the caller's ``session=`` when a permission check refuses (ForbiddenError covers db.session)."""
+
+    @wraps(method)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return method(*args, **kwargs)
+        except (ForbiddenError, UnauthorizedError):
+            session = kwargs.get("session")
+            if isinstance(session, Session):
+                session.rollback()
+            raise
+
+    return wrapper
 
 
 class BasePermsModel(SQLABaseModel):
@@ -296,6 +313,7 @@ class BasePermsModel(SQLABaseModel):
             return "not authenticated"
         return None  # Generic "permission denied"
 
+    @rollback_session_on_refusal
     def save(self, commit: bool = True, *, session: Session | None = None) -> Self:
         """Extend BaseModel save with permission checks."""
         state = cast(InstanceState[Any], sa.inspect(self))
@@ -305,6 +323,7 @@ class BasePermsModel(SQLABaseModel):
             self._check_permission("write")
         return super().save(commit=commit, session=session)
 
+    @rollback_session_on_refusal
     def update(self, commit: bool = True, *, session: Session | None = None, **kwargs: Any) -> None:
         """Refuse before touching anything: save() only sees the record with the new values."""
         state = cast(InstanceState[Any], sa.inspect(self))
@@ -312,6 +331,7 @@ class BasePermsModel(SQLABaseModel):
             self._check_permission("write")
         super().update(commit=commit, session=session, **kwargs)
 
+    @rollback_session_on_refusal
     def delete(self, commit: bool = True, *, session: Session | None = None) -> None:
         """Extend BaseModel delete with permission checks."""
         self._check_permission("delete")

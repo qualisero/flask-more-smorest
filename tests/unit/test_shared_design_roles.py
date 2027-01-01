@@ -72,6 +72,8 @@ def test_set_roles_adds_and_removes(client: FlaskClient, unit_app: Flask) -> Non
 def test_set_roles_never_duplicates(client: FlaskClient, unit_app: Flask) -> None:
     user_id = _user(unit_app)
     with unit_app.app_context():
+        db.session.add(defaults_module.Domain(name="d", display_name="D"))
+        db.session.commit()
         for _ in range(2):
             _get(user_id).set_roles(["a", "A"])
             db.session.commit()
@@ -89,6 +91,9 @@ def test_set_roles_keeps_domain_rows(client: FlaskClient, unit_app: Flask) -> No
         _get(user_id).set_roles(["b"])
         db.session.commit()
         assert _rows(user_id) == ["A", "B"]
+        rows = db.session.scalars(db.select(defaults_module.UserRole).filter_by(user_id=user_id))
+        added = next(r for r in rows if r.role == "B")
+        assert added.domain_id is None
 
 
 def test_role_endpoint_allows_role(client: FlaskClient, unit_app: Flask) -> None:
@@ -146,3 +151,15 @@ def test_get_current_user_accepts_session(client: FlaskClient, unit_app: Flask) 
         user = get_current_user(session=db.session)
         assert user is not None
         assert user.id == user_id
+
+
+def test_roles_read_back_can_be_sent_again(client: FlaskClient, unit_app: Flask) -> None:
+    admin, other = _user(unit_app, "admin"), _user(unit_app)
+    with unit_app.app_context():
+        db.session.add(defaults_module.Domain(name="d", display_name="D"))
+        db.session.commit()
+    headers = _headers(unit_app, admin)
+    assert client.patch(f"/api/users/{other}", headers=headers, json={"roles": ["a"]}).status_code == 200
+    for user_id in (other, admin):
+        roles = client.get(f"/api/users/{user_id}", headers=headers).get_json()["roles"]
+        assert client.patch(f"/api/users/{user_id}", headers=headers, json={"roles": roles}).status_code == 200

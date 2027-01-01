@@ -5,6 +5,7 @@ that includes automatic Marshmallow schema generation and common CRUD operations
 """
 
 import datetime as dt
+import inspect
 import uuid
 from collections.abc import Generator, Iterable, Sequence
 from contextlib import contextmanager
@@ -443,7 +444,7 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
             **kwargs: Field names and values to update
 
         Raises:
-            AttributeError: If field doesn't exist on the model
+            AttributeError: If a name is neither a mapped attribute nor a property with a setter
             ForbiddenError: If user doesn't have permission to modify
 
         Example:
@@ -461,7 +462,8 @@ class BaseModel(db.Model, metaclass=BaseModelMeta):
         mapper = class_mapper(self.__class__)
 
         for key, val in kwargs.items():
-            if hasattr(self, key):
+            attr = inspect.getattr_static(type(self), key, None)
+            if key in sa.inspect(type(self)).all_orm_descriptors or (isinstance(attr, property) and attr.fset):
                 # use class to check for relationships:
                 if key in mapper.relationships and mapper.relationships[key].uselist:
                     # Clean up relationships first:

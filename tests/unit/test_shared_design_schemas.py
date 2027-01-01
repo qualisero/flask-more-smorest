@@ -165,7 +165,7 @@ def test_subclass_keeps_name() -> None:
 def test_nul_refused() -> None:
     create = crud_schemas(Book.Schema)[1]()
     for field in ("title", "note"):
-        assert create.validate({"title": "t", field: "a\x00"})[field] == ["NUL characters are not allowed"]
+        assert create.validate({"title": "t", field: "a\x00"})[field] == ["NUL characters are not allowed."]
 
 
 def test_to_one_nested(client: FlaskClient) -> None:
@@ -262,3 +262,18 @@ def test_admin_gives_plain_role_and_nobody_changes_own(client: FlaskClient) -> N
     resp = client.patch(f"/api/users/{resp.get_json()['id']}", json={"roles": ["writer"]}, headers=headers)
     assert resp.get_json()["roles"] == ["WRITER"], resp.get_json()
     assert client.patch(f"/api/users/{user_id}", json={"roles": []}, headers=headers).status_code == 403
+
+
+def test_nested_user_has_its_own_component(app: Flask, client: FlaskClient) -> None:
+    # Declared here: its relationship needs the user model that the app fixture registers.
+    class Note(BasePermsModel):
+        __tablename__ = "y5_note"
+        __schema_relationships__ = ("author",)
+        author_id: Mapped[uuid.UUID | None] = mapped_column(sa.ForeignKey("users.id"))
+        author: Mapped[defaults_module.User | None] = relationship()
+
+    api = app.extensions["flask-smorest"]["apis"][""]["ext_obj"]
+    api.register_blueprint(CRUDBlueprint("notes", __name__, model=Note, schema=Note.Schema, url_prefix="/notes/"))
+    spec = _spec(client)
+    assert {"UserRead", "UserNested"} <= spec.keys()
+    assert "UserRead1" not in spec

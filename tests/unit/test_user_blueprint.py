@@ -119,7 +119,7 @@ class TestUserBlueprintClass:
 
             # Standard CRUD routes
             assert "/api/users/" in rules  # INDEX and POST
-            assert "/api/users/<uuid:users_id>" in rules  # GET, PATCH, DELETE
+            assert "/api/users/<uuid:user_id>" in rules  # GET, PATCH, DELETE
 
     def test_user_blueprint_has_login_endpoint(self, unit_app: Flask, api: Api) -> None:
         """Test UserBlueprint registers login endpoint."""
@@ -150,7 +150,7 @@ class TestUserBlueprintClass:
 
         with unit_app.app_context():
             rules = [rule.rule for rule in unit_app.url_map.iter_rules()]
-            assert "/api/users/<uuid:users_id>" in rules
+            assert "/api/users/<uuid:user_id>" in rules
 
             # Ensure delete and patch are not registered
             delete_routes = [

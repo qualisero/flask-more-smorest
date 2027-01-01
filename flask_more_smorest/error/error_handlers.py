@@ -32,10 +32,10 @@ def server_error_handler(e: Exception) -> "Response":
     Returns:
         Flask Response with error details
     """
-    exc = ApiInternalServerError(message=f"Unhandled Exception: {e}")
+    exc = ApiInternalServerError(message="An internal error occurred.")
 
     logger.critical(
-        "Encountered Unhandled Exception!",
+        f"Encountered Unhandled Exception: {e}",
         extra=exc.get_debug_context(),
     )
 
@@ -59,7 +59,7 @@ def unauthorized_handler(
     Returns:
         Flask Response with error details
     """
-    exc = ForbiddenError(message=f"Unauthorized: {e}")
+    exc = ForbiddenError()
     return exc.make_error_response()
 
 

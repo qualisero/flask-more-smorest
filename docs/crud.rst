@@ -156,6 +156,32 @@ By default, resources are accessed by ``id``. You can customize this:
 
    # Creates URLs like: /api/users/<user_name>
 
+Without ``res_id_param``, the URL parameter is named after the model: ``<article_id>``.
+
+Request and Response Bodies
+---------------------------
+
+Each route uses a schema derived from the blueprint's ``schema``:
+
+- **Read** (responses): all fields but the write-only ones.
+- **Create** (``POST``): all fields but the read-only ones. ``POST`` answers 201.
+- **Update** (``PATCH``): as Create, every field optional, without create-only defaults.
+
+Write bodies ignore read-only fields, so a ``GET`` body can be sent back. Unknown fields give a 422.
+
+Generated schemas hold columns only. Name the relationships to add to the responses, read-only and
+one level deep:
+
+.. code-block:: python
+
+   class Article(BaseModel):
+       __schema_relationships__ = ("comments",)
+
+Rows that the caller may not read are left out.
+
+``DELETE`` on a model with ``soft_delete()`` (such as ``SoftDeleteMixin``) only sets
+``deleted_at``. The list and ``GET`` routes then leave the record out.
+
 Query Filtering
 ---------------
 

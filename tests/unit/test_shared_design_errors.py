@@ -5,8 +5,9 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
-from flask import Flask
+from flask import Flask, abort
 from flask.testing import FlaskClient
+from flask_jwt_extended import create_access_token
 from flask_smorest import Blueprint
 from marshmallow import Schema, fields
 from sqlalchemy.orm import Mapped, mapped_column
@@ -15,6 +16,7 @@ from flask_more_smorest import Api, db
 from flask_more_smorest.crud.crud_blueprint import CRUDBlueprint
 from flask_more_smorest.error.exceptions import ForbiddenError, NotFoundError, UnprocessableEntity
 from flask_more_smorest.perms.base_perms_model import BasePermsModel
+from flask_more_smorest.perms.models import defaults as defaults_module
 from flask_more_smorest.perms.perms_blueprint import PermsBlueprintMixin
 
 
@@ -116,8 +118,14 @@ def test_read_refusal_after_column_lookup_names_no_id(unit_app: Flask) -> None:
 
 def test_403_fields(unit_app: Flask, client: FlaskClient) -> None:
     toy_id = _toy(unit_app)
-    response = client.delete(f"/toys/{toy_id}")
-    assert response.status_code in (401, 403)
+    with unit_app.app_context():
+        user = defaults_module.User(email="a@example.com", password="secret")
+        db.session.add(user)
+        db.session.commit()
+        headers = {"Authorization": f"Bearer {create_access_token(identity=str(user.id))}"}
+    response = client.delete(f"/toys/{toy_id}", headers=headers)
+    assert response.status_code == 403
+    assert response.get_json()["fields"]["resource_id"] == str(toy_id)
     with unit_app.test_request_context():
         assert _refusal(Toy.get_or_404(toy_id).delete).custom_args == {
             "operation": "delete",
@@ -174,3 +182,20 @@ def test_500_text(unit_app: Flask) -> None:
     response = unit_app.test_client().get("/boom")
     assert response.status_code == 500
     assert response.get_json()["detail"] == "An internal error occurred."
+
+
+def test_abort_403_text(unit_app: Flask) -> None:
+    @unit_app.route("/nope")
+    def nope() -> str:
+        abort(403)
+
+    body = unit_app.test_client().get("/nope").get_json()
+    assert (body["title"], body["detail"]) == ("Forbidden", "Forbidden.")
+
+
+def test_abort_500_text(unit_app: Flask) -> None:
+    @unit_app.route("/broken")
+    def broken() -> str:
+        abort(500)
+
+    assert unit_app.test_client().get("/broken").get_json()["detail"] == "An internal error occurred."

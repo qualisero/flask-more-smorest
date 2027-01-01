@@ -456,7 +456,7 @@ class TestToApiExceptionMapping:
         with app.app_context():
             exc = make_pg_exc(
                 "23505",
-                table_name="user",
+                table_name="users",
                 message_detail="Key (email)=(a@b.c) already exists.",
             )
             result = to_api_exception(exc)

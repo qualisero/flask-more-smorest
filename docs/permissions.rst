@@ -110,6 +110,18 @@ Unified mixin with two configurable modes:
    Both modes benefit from **admin bypass** in ``BasePermsModel``,
    so admins can access all resources.
 
+Role-Restricted Endpoints
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``role_endpoint`` on a blueprint restricts a route to users with one of the roles. Admins always pass.
+
+.. code-block:: python
+
+   @articles.route("/reports")
+   @articles.role_endpoint("EDITOR", "MANAGER")
+   def reports():
+       return []
+
 Bypassing Permissions
 ---------------------
 

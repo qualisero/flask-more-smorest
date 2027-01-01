@@ -112,6 +112,7 @@ Documentation Contents
    crud
    user-models
    testing
+   migration-0.21
 
 .. toctree::
    :maxdepth: 3

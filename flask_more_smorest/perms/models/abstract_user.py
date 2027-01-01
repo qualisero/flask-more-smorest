@@ -17,7 +17,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
 from ...error.exceptions import ForbiddenError, UnprocessableEntity
 from ...utils import check_password, hash_password
-from ..base_perms_model import BasePermsModel
+from ..base_perms_model import BasePermsModel, rollback_session_on_refusal
 from ..user_context import AdminRole
 
 if TYPE_CHECKING:
@@ -172,8 +172,11 @@ class AbstractUser(BasePermsModel):
         """Check if provided password matches stored hash."""
         return isinstance(password, str) and check_password(password, self.password_hash)
 
+    @rollback_session_on_refusal
     def update(self, commit: bool = True, *, session: Session | None = None, **kwargs: Any) -> None:
         """Update user with password handling."""
+        if "password_hash" in kwargs:
+            raise AttributeError(f"{self.__class__.__name__} has no attribute password_hash")
         password = kwargs.pop("password", None)
         old_password = kwargs.pop("old_password", None)
 
@@ -217,6 +220,7 @@ class AbstractUser(BasePermsModel):
             self.set_password(str(password))
         self.save(commit=commit, session=session)
 
+    @rollback_session_on_refusal
     def delete(self, commit: bool = True, *, session: Session | None = None) -> None:
         """Delete the user; nobody deletes their own account."""
         if not self._should_bypass_perms() and (me := self.get_current_user()) is not None and me.id == self.id:
@@ -288,7 +292,7 @@ class AbstractUser(BasePermsModel):
         wanted = {n.upper() for n in names}
         kept = [r for r in self.roles if r.domain_id is not None or r.role in wanted]
         missing = wanted - {r.role for r in kept if r.domain_id is None}
-        added = [role_cls(role=n) for n in sorted(missing)]
+        added = [role_cls(role=n, domain_id="*") for n in sorted(missing)]
         if not self._should_bypass_perms():
             for row in added:
                 row.user_id = self.id  # so the "nobody for their own elevated role" rule sees the owner

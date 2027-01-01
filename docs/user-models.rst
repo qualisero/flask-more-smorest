@@ -48,7 +48,7 @@ Fields
 ^^^^^^
 
 - ``email``: str - Unique email address (required)
-- ``password``: bytes | None - Hashed password storage (set via ``set_password``)
+- ``password_hash``: str | None - bcrypt hash (set via ``set_password``; never in a request or response)
 - ``is_enabled``: bool - Whether user account is enabled (default: True). Tokens of a disabled user are refused.
   Through the API, only another admin can change it.
 - ``id``: UUID - Inherited from BasePermsModel
@@ -70,6 +70,10 @@ Password Management:
    if user.is_password_correct("my-secure-password"):
        print("Correct!")
 
+Through ``update()``, and so ``PATCH``, users who change their own password must also send
+``old_password``. An admin sets another user's password without it. The plain functions are
+``hash_password`` and ``check_password`` in ``flask_more_smorest``.
+
 Role Management:
 
 .. code-block:: python
@@ -84,6 +88,17 @@ Role Management:
 
    # Get all user roles
    roles = user.roles  # List of UserRole objects
+
+   # Role names, sorted, each once
+   user.role_names  # ["ADMIN"]
+
+   # Replace the global roles; domain-scoped rows are left alone
+   user.set_roles(["EDITOR"])
+   user.save()
+
+A user body and the user schema hold ``roles`` as this list of names. Inside a request,
+``set_roles`` checks the create or delete rule of each role row it adds or removes, and raises
+``ForbiddenError`` before it changes anything. Nobody changes their own roles through ``update()``.
 
 Token Management:
 

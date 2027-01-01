@@ -95,3 +95,26 @@ def test_health_body_keys(client: FlaskClient) -> None:
     body: dict[str, str] = client.get("/health").get_json()
     assert set(body) == {"status", "database", "timestamp"}
     assert body["database"] == "connected"
+
+
+def test_no_pagination_ignores_page_size(client: FlaskClient, unit_api: Api) -> None:
+    Gadget = _gadget_model()
+    unit_api.register_blueprint(
+        CRUDBlueprint("nopage", __name__, model=Gadget, schema=Gadget.Schema, default_page_size=None)
+    )
+    with as_user(client, _user("a@example.com")):
+        client.post("/gadgets/", json={"name": "x"})
+        client.post("/gadgets/", json={"name": "y"})
+        response = client.get("/nopage/?page_size=1")
+    assert response.status_code == 200
+    assert len(response.get_json()) == 2
+
+
+def test_as_admin_refuses_missing_user(client: FlaskClient) -> None:
+    deleted = _user("a@example.com")
+    with defaults_module.User.bypass_perms():
+        deleted.delete()
+    for who in (defaults_module.User(email="b@example.com"), deleted):
+        with pytest.raises(ValueError, match="as_admin needs a user with the admin role"):
+            with as_admin(client, who):
+                pass

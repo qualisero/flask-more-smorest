@@ -142,8 +142,8 @@ def as_admin(client: FlaskClient, user: Any, additional_claims: dict[str, Any] |
     # Push a context only when the test has none: its session sees flushed, uncommitted users.
     with nullcontext() if has_app_context() else client.application.app_context():
         user_model = get_user_model()
-        key = sa.inspect(user).identity[0] if isinstance(user, user_model) else uuid.UUID(str(user))
-        record = db.session.get(user_model, key)
+        identity = sa.inspect(user).identity if isinstance(user, user_model) else (uuid.UUID(str(user)),)
+        record = db.session.get(user_model, identity[0]) if identity else None  # None: never saved
         if record is None or not record.is_admin:
             raise ValueError("as_admin needs a user with the admin role")
         context = as_user(client, record.id, additional_claims)

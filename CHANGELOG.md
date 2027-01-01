@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Breaking release. See the [migration guide](docs/migration-0.21.rst) for the database changes and
+the full list.
+
+### Changed (breaking)
+
+- Tables: `user` is now `users`, `email` is `String(255)`, role rows are unique per user, role and
+  domain, and timestamp defaults are UTC (`DATETIME(6)` on MySQL and MariaDB).
+- Passwords and tokens: `password` is now `password_hash`, users need `old_password` only for their
+  own password, and tokens without `exp` are refused.
+- Roles: nobody changes their own roles or disables or deletes their own account, and role changes
+  are checked against the rules of the role rows.
+- Data access: `delete()` only marks a soft-delete record, and overrides of `get_by`, `save`,
+  `update` and `delete` must accept `session=`.
+- Schemas: separate Read, Create and Update bodies; relationships only where
+  `__schema_relationships__` names them; server-set columns are read-only.
+- Errors: validation errors are problem+json with `errors`, and error texts changed.
+- Routes: `POST` answers 201, `max_page_size` is 100, the health body has no `version`, and
+  `as_admin` takes no `roles=`.
+- OpenAPI: version 3.1.0, path parameters named `<model>_id`, new security and error entries.
+
+### Added
+
+- `alembic_render_item`, so that Alembic revisions keep `DATETIME(6)`.
+- `hash_password`, `check_password` and `last_login_at` on login.
+- `role_names`, `set_roles()`, `role_endpoint` and `ROLE_ADMIN`.
+- `session=` on the model methods, and `log_slow_queries()`.
+- `__schema_relationships__`.
+
+### Removed
+
+- `generate_password_hash` and `check_password_hash`.
+- The `roles=` argument of `as_admin`.
+- The `code`/`status` body of validation errors, and the reason in 403 responses.
+
 ## [0.20.4] - 2026-12-31
 
 ### Security

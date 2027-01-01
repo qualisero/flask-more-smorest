@@ -23,7 +23,7 @@ from sqlalchemy.orm import scoped_session, selectinload
 from flask_more_smorest.sqla.base_model import BaseModel
 from flask_more_smorest.sqla.schema import crud_schemas
 
-from ..utils import convert_snake_to_camel
+from ..utils import convert_camel_to_snake, convert_snake_to_camel
 from .blueprint_operationid import BlueprintOperationIdMixin
 from .pagination import CRUDPaginationMixin
 from .query_filtering import generate_filter_schema, get_statements_from_filters
@@ -178,6 +178,7 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
             methods to disable specific defaults.
         max_page_size: Largest ``page_size`` a client may ask for. A larger one, or
             0 (all rows), gives a 422. Defaults to 100; None means no maximum.
+            Ignored when ``default_page_size`` is None (no pagination).
         order_by: Order of the INDEX rows, as accepted by ``Select.order_by``
             (e.g. ``[Product.name]``). Defaults to ``created_at``. The primary
             key is always appended, so that pages never overlap.
@@ -276,9 +277,9 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
         else:
             self._db_session = db_session
 
-        # The untouched default of 100 must not refuse default_page_size=None (no pagination).
-        unpaginated = default_page_size is None and max_page_size == 100
-        if not unpaginated and max_page_size is not None and not 1 <= (default_page_size or 0) <= max_page_size:
+        if default_page_size is None:
+            max_page_size = None  # no pagination: nothing to cap
+        if max_page_size is not None and not 1 <= (default_page_size or 0) <= max_page_size:
             raise ValueError("max_page_size needs a default_page_size between 1 and max_page_size")
         self._default_page_size = default_page_size
         self._max_page_size = max_page_size
@@ -371,7 +372,7 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
             context="blueprint schema",
         )
 
-        res_id_param_name: str = res_id_param or f"{name.lower()}_id"
+        res_id_param_name: str = res_id_param or f"{convert_camel_to_snake(model_cls.__name__)}_id"
 
         # Step 1: Normalize methods into a dict with configs
         normalized_methods = self._normalize_methods(methods)
@@ -707,10 +708,6 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
                     @self.arguments(post_input_schema)
                     @self.response(HTTPStatus.CREATED, post_response_schema)
                     @self.doc(
-                        responses={
-                            HTTPStatus.NOT_FOUND: {"description": f"{config.name} resource not found"},
-                            HTTPStatus.CONFLICT: {"description": "DB error."},
-                        },
                         operationId=f"create{config.model_name}",
                     )
                     def post(
@@ -767,7 +764,6 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
             if CRUDMethod.GET in config.methods:
 
                 @self.doc(
-                    responses={HTTPStatus.NOT_FOUND: {"description": f"{config.name} not found"}},
                     operationId=f"get{config.model_name}",
                 )
                 @self.response(
@@ -785,10 +781,6 @@ class CRUDBlueprint(  # pyright: ignore[reportIncompatibleMethodOverride]
 
                 @self.arguments(update_schema)
                 @self.doc(
-                    responses={
-                        HTTPStatus.NOT_FOUND: {"description": f"{config.name} not found"},
-                        HTTPStatus.CONFLICT: {"description": "DB error."},
-                    },
                     operationId=f"update{config.model_name}",
                 )
                 @self.response(

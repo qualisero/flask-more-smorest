@@ -28,19 +28,18 @@ class SafeStr(fields.String):
     def _deserialize(self, value: Any, attr: str | None, data: Mapping[str, Any] | None, **kwargs: Any) -> str:
         result = super()._deserialize(value, attr, data, **kwargs)
         if "\x00" in result:
-            raise ValidationError("NUL characters are not allowed")
+            raise ValidationError("NUL characters are not allowed.")
         return result
 
 
 class WriteOnlyConverter(ModelConverter):
-    """Accept the fields a model names in ``__write_only_fields__``, but never return them."""
+    """Neither accept nor return the columns a model names in ``__write_only_fields__``."""
 
     def property2field(self, prop: Any, **kwargs: Any) -> Any:
         if prop.key in getattr(prop.parent.class_, "__write_only_fields__", ()):
+            # Both: never dumped, and a client cannot set it (a sent hash would skip the old-password rule).
             kwargs.setdefault("load_only", True)
-            # A client-set hash would skip the old-password rule: no input either.
-            if prop.key == "password_hash":
-                kwargs.setdefault("dump_only", True)
+            kwargs.setdefault("dump_only", True)
         return super().property2field(prop, **kwargs)
 
 
@@ -180,7 +179,7 @@ def _column_schema(model_cls: type, db_session: Any, attrs: dict[str, Any]) -> t
         "load_instance": True,
         "sqla_session": db_session,
         "model_converter": BaseModelConverter,
-        "dump_only": ("id", "created_at", "updated_at"),
+        "dump_only": ("id", "created_at", "updated_at", "deleted_at", "last_login_at", "email_verified_at"),
     }
     return type(f"{model_cls.__name__}AutoSchema", (BaseSchema,), {**attrs, "Meta": type("Meta", (object,), meta)})
 
@@ -188,12 +187,16 @@ def _column_schema(model_cls: type, db_session: Any, attrs: dict[str, Any]) -> t
 @functools.cache
 def _nested_schema(model_cls: Any) -> type[Schema]:
     """Schema of a nested object: columns only."""
-    if not getattr(model_cls, "__schema_relationships__", ()):
-        return crud_schemas(model_cls.Schema)[0]
-
+    from ..perms.models.abstract_user import AbstractUser
     from .database import db
 
-    read = crud_schemas(_column_schema(model_cls, db.session, {}))[0]
+    if getattr(model_cls, "__schema_relationships__", ()):
+        read = crud_schemas(_column_schema(model_cls, db.session, {}))[0]
+    else:
+        read = crud_schemas(model_cls.Schema)[0]
+        # The user's own Read schema is hand-written and already takes the name <Name>Read.
+        if not issubclass(model_cls, AbstractUser):
+            return read
     return type(f"{model_cls.__name__}NestedSchema", (read,), {})
 
 
@@ -283,7 +286,7 @@ def crud_schemas(base: type[Schema]) -> tuple[type[Schema], type[Schema], type[S
         f"{stem}CreateSchema",
         (DropReadOnly, base),
         {"exclude": (*excluded, *read_only, *update_only)},
-        # Names that are also write-only (password_hash) are not in Read: they stay unknown and are refused.
+        # A name both read-only and write-only is not in Read: it stays unknown and is refused.
         read_only_keys=frozenset(f.data_key or n for n, f in declared.items() if f.dump_only and not f.load_only),
     )
     update = _derive(

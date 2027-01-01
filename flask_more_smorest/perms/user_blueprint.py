@@ -185,7 +185,11 @@ class UserBlueprint(PermsBlueprint):
             with user_model_cls.bypass_perms():
                 user = user_model_cls.get_by(email=data["email"])
 
-            password_ok = check_password(data["password"], user.password_hash if user else dummy_hash())
+            if user is not None and user.password_hash:
+                password_ok = user.is_password_correct(data["password"])
+            else:
+                check_password(data["password"], dummy_hash())  # same cost as a real check
+                password_ok = False
             if user is None or not password_ok:
                 raise UnauthorizedError("Invalid email or password.")
 

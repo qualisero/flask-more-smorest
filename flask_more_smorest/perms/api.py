@@ -7,16 +7,21 @@ and health check endpoint.
 
 import datetime as dt
 import logging
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
 import jwt
+import marshmallow as ma
 import sqlalchemy as sa
+from apispec import BasePlugin
 from apispec.ext.marshmallow import MarshmallowPlugin
 from apispec.ext.marshmallow import resolver as default_resolver
 from flask import jsonify, request
 from flask_jwt_extended import exceptions as jwt_exceptions
 from flask_jwt_extended import verify_jwt_in_request
 from flask_smorest import Api as ApiOrig
+from flask_smorest.pagination import PaginationMetadataSchema
+from flask_smorest.utils import prepare_response
 from marshmallow import Schema
 from werkzeug.exceptions import HTTPException
 
@@ -34,6 +39,71 @@ if TYPE_CHECKING:
     from flask import Flask, Response
 
 logger = logging.getLogger(__name__)
+
+
+# RFC 7807 error body, for the OpenAPI document only. from_dict: a member named `fields` would shadow Schema.fields.
+ProblemSchema = ma.Schema.from_dict(
+    {
+        "type": ma.fields.String(),
+        "title": ma.fields.String(),
+        "status": ma.fields.Integer(),
+        "detail": ma.fields.String(),
+        "instance": ma.fields.String(),
+        "fields": ma.fields.Dict(),
+        "errors": ma.fields.Dict(),
+    },
+    name="ProblemSchema",
+)
+
+
+def _view_access(fn: Any, method: str) -> tuple[bool, bool, tuple[str, ...]]:
+    """Return (public, admin, roles) of a view function for one lower-case HTTP method."""
+    public_endpoint = getattr(fn, "_is_public", False)
+    admin_endpoint = getattr(fn, "_is_admin", False)
+    roles: tuple[str, ...] = getattr(fn, "_roles", ())
+    if hasattr(fn, "view_class"):
+        view_class = getattr(fn, "view_class", None)
+        public_endpoint |= getattr(view_class, "_is_public", False)
+        admin_endpoint |= getattr(view_class, "_is_admin", False)
+        roles = roles or getattr(view_class, "_roles", ())
+        # Handle MethodView classes:
+        if actual_method := getattr(view_class, method, None):
+            public_endpoint |= getattr(actual_method, "_is_public", False)
+            admin_endpoint |= getattr(actual_method, "_is_admin", False)
+            roles = getattr(actual_method, "_roles", roles)
+    return public_endpoint, admin_endpoint, roles
+
+
+class _FmsDoc(BasePlugin):
+    """Adjust each operation: error responses, security and the pagination header."""
+
+    def __init__(self, app: "Flask") -> None:
+        super().__init__()
+        self.app = app
+
+    def operation_helper(
+        self, path: str | None = None, operations: dict[str, Any] | None = None, **kwargs: Any
+    ) -> None:
+        rule = kwargs.get("rule")
+        for method, operation in (operations or {}).items():
+            # 422 and `default` are the only error codes listed.
+            success = {code: resp for code, resp in operation.get("responses", {}).items() if str(code) < "400"}
+            operation["responses"] = {**success, "422": HTTPStatus(422).name, "default": "DEFAULT_ERROR"}
+            if rule is not None:
+                public, admin, roles = _view_access(self.app.view_functions[rule.endpoint], method)
+                if admin or roles or not public:
+                    operation["security"] = [{"bearerAuth": []}]
+            if operation.get("operationId", "").startswith("list"):
+                for code, resp in success.items():
+                    if str(code) == "200":
+                        resp.setdefault("headers", {})["X-Pagination"] = "X-Pagination"
+
+
+def _drop_null_default(converter: Any, field: Any, *, ret: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    # `default: null` on a non-nullable filter makes the document invalid.
+    if "default" in ret and ret["default"] is None:
+        del ret["default"]
+    return {}
 
 
 class Api(ApiOrig):
@@ -64,10 +134,39 @@ class Api(ApiOrig):
             spec_kwargs = {}
         ma_plugin = MarshmallowPlugin(schema_name_resolver=custom_schema_name_resolver)
         spec_kwargs["marshmallow_plugin"] = ma_plugin
-        if app and not app.config.get("DISABLE_AUTH", False):
-            spec_kwargs["security"] = [{"jwt": []}]
 
         super().__init__(app, spec_kwargs=spec_kwargs)
+
+    ERROR_SCHEMA = ProblemSchema
+
+    def _init_spec(self, **kwargs: Any) -> None:
+        """Add the FMS plugin, security scheme and pagination header to the OpenAPI spec."""
+        kwargs.setdefault("openapi_version", "3.1.0")
+        assert self._app is not None  # init_app sets it before calling this
+        kwargs["extra_plugins"] = [_FmsDoc(self._app), *kwargs.get("extra_plugins", ())]
+        super()._init_spec(**kwargs)
+        assert self.spec is not None
+        assert self.ma_plugin.converter is not None
+        self.spec.components.security_scheme("bearerAuth", {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"})
+        self.spec.components.header(
+            "X-Pagination",
+            {
+                "description": "Pagination metadata",
+                "content": {"application/json": {"schema": PaginationMetadataSchema}},
+            },
+        )
+        self.ma_plugin.converter.add_attribute_function(_drop_null_default)
+
+    def _register_responses(self) -> None:
+        """Register the default responses as problem+json."""
+        assert self.spec is not None
+        for status in [*HTTPStatus, None]:
+            name = status.name if status else self.DEFAULT_ERROR_RESPONSE_NAME
+            response: dict[str, Any] = {"description": status.phrase if status else "Default error response"}
+            if status is None or not (100 <= status < 200 or status in (204, 304)):
+                response["schema"] = self.ERROR_SCHEMA
+            prepare_response(response, self.spec, "application/problem+json")
+            self.spec.components.response(name, response, lazy=True)
 
     def handle_http_exception(self, error: HTTPException) -> tuple[Any, int | None, Any]:
         """Send schema validation errors (webargs) as problem+json; leave other HTTP errors to flask-smorest."""
@@ -100,33 +199,6 @@ class Api(ApiOrig):
 
         init_jwt(app)
 
-        spec_options = dict(app.config.get("API_SPEC_OPTIONS", {}))
-        components = dict(spec_options.get("components", {}))
-        security_schemes = dict(components.get("securitySchemes", {}))
-
-        if "jwt" in app.config.get("AUTH_METHODS", []):
-            security_schemes["bearerAuth"] = {
-                "type": "http",
-                "scheme": "bearer",
-                "bearerFormat": "JWT",
-                "description": "`Bearer $your_token_value` will be inserted as Authorization header.",
-            }
-
-        components["securitySchemes"] = security_schemes
-        spec_options["components"] = components
-        app.config["API_SPEC_OPTIONS"] = spec_options
-        # TODO: implement OAuth2 flows
-        # "adminOAuth": {
-        #     "type": "oauth2",
-        #     "flows": {
-        #         "password": {
-        #             "tokenUrl": "https://example.com/oauth/token",
-        #             "scopes": {"admin": "Admin access", "user": "User access"},
-        #         }
-        #     },
-        #     "description": "OAuth2 flow for role-based access (e.g. admin scope).",
-        # },
-
         super().init_app(app, *pargs, **kwargs)
 
         # Register FMS error handlers (ApiException → 4xx, DatabaseError, etc.)
@@ -148,20 +220,9 @@ class Api(ApiOrig):
                 admin_endpoint = False
                 roles: tuple[str, ...] = ()
                 if request.endpoint in app.view_functions:
-                    fn = app.view_functions[request.endpoint]
-                    public_endpoint = getattr(fn, "_is_public", False)
-                    admin_endpoint = getattr(fn, "_is_admin", False)
-                    roles = getattr(fn, "_roles", ())
-                    if hasattr(fn, "view_class"):
-                        view_class = getattr(fn, "view_class", None)
-                        public_endpoint |= getattr(view_class, "_is_public", False)
-                        admin_endpoint |= getattr(view_class, "_is_admin", False)
-                        roles = roles or getattr(view_class, "_roles", ())
-                        # Handle MethodView classes:
-                        if actual_method := getattr(view_class, request.method.lower(), None):
-                            public_endpoint |= getattr(actual_method, "_is_public", False)
-                            admin_endpoint |= getattr(actual_method, "_is_admin", False)
-                            roles = getattr(actual_method, "_roles", roles)
+                    public_endpoint, admin_endpoint, roles = _view_access(
+                        app.view_functions[request.endpoint], request.method.lower()
+                    )
                     if public_endpoint and not admin_endpoint and not roles:
                         return
                 try:

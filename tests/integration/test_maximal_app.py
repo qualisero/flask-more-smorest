@@ -737,9 +737,9 @@ class TestMaximalFeatureIntegration:
         # Test MethodView-based CRUD endpoints
         assert spec["paths"]["/api/articles/"]["get"]["operationId"] == "listArticle"
         assert spec["paths"]["/api/articles/"]["post"]["operationId"] == "createArticle"
-        assert spec["paths"]["/api/articles/{articles_id}"]["get"]["operationId"] == "getArticle"
-        assert spec["paths"]["/api/articles/{articles_id}"]["patch"]["operationId"] == "updateArticle"
-        assert spec["paths"]["/api/articles/{articles_id}"]["delete"]["operationId"] == "deleteArticle"
+        assert spec["paths"]["/api/articles/{article_id}"]["get"]["operationId"] == "getArticle"
+        assert spec["paths"]["/api/articles/{article_id}"]["patch"]["operationId"] == "updateArticle"
+        assert spec["paths"]["/api/articles/{article_id}"]["delete"]["operationId"] == "deleteArticle"
 
         # Verify all paths have operationIds
         missing_operation_ids = []

@@ -327,8 +327,10 @@ with as_user(client, user):
     assert response.status_code == 200
 
 # Test admin endpoint
-admin = User(email="admin@example.com", password="password123")
-admin.roles.append(UserRole(user=admin, role=BaseRoleEnum.ADMIN))
+with User.bypass_perms():
+    admin = User(email="admin@example.com", password="password123")
+    admin.roles.append(UserRole(user=admin, role=BaseRoleEnum.ADMIN))
+    admin.save()
 
 with as_admin(client, admin):
     response = client.get("/api/users/")

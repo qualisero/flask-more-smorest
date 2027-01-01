@@ -97,7 +97,7 @@ Use separate tables when you have distinct types of users that need their own sc
        __tablename__ = "contractor_users"
        id: Mapped[uuid.UUID] = mapped_column(
            sa.Uuid(as_uuid=True),
-           db.ForeignKey("user.id"),
+           db.ForeignKey("users.id"),
            primary_key=True
        )
        contractor_id: Mapped[str] = mapped_column(db.String(50), unique=True)
@@ -114,7 +114,7 @@ Use separate tables when you have distinct types of users that need their own sc
        __tablename__ = "customer_profiles"
        user_id: Mapped[uuid.UUID] = mapped_column(
            sa.Uuid(as_uuid=True),
-           db.ForeignKey("user.id"),
+           db.ForeignKey("users.id"),
            nullable=False
        )
        user: Mapped[User] = relationship("User")
