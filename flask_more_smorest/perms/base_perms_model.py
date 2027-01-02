@@ -3,11 +3,14 @@
 import logging
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import wraps
 from typing import Any, Self, cast
 
 import sqlalchemy as sa
 from flask import has_request_context
 from flask_jwt_extended import exceptions
+from sqlalchemy.orm import Session
 from sqlalchemy.orm.state import InstanceState
 from werkzeug.exceptions import Unauthorized
 
@@ -17,6 +20,25 @@ from ..error.exceptions import ForbiddenError, UnauthorizedError
 from ..sqla import BaseModel as SQLABaseModel
 
 logger = logging.getLogger(__name__)
+
+# Per thread and task, so a bypass never covers another request.
+_bypassed: ContextVar[frozenset[type]] = ContextVar("flask_more_smorest_bypassed", default=frozenset())
+
+
+def rollback_session_on_refusal[**P, R](method: Callable[P, R]) -> Callable[P, R]:
+    """Roll back the caller's ``session=`` when a permission check refuses (ForbiddenError covers db.session)."""
+
+    @wraps(method)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return method(*args, **kwargs)
+        except (ForbiddenError, UnauthorizedError):
+            session = kwargs.get("session")
+            if isinstance(session, Session):
+                session.rollback()
+            raise
+
+    return wrapper
 
 
 class BasePermsModel(SQLABaseModel):
@@ -45,22 +67,43 @@ class BasePermsModel(SQLABaseModel):
 
     @classmethod
     @contextmanager
-    def bypass_perms(cls) -> Generator[None]:
+    def bypass_perms(cls, session: Session | None = None) -> Generator[None]:
         """Temporarily disable permission checking for this model class.
+
+        `session` is accepted and unused: the bypass is not tied to a session.
 
         Example:
             >>> with Article.bypass_perms():
             ...     article.delete()  # No permission check
         """
-        original = cls.perms_disabled
-        cls.perms_disabled = True
+        token = _bypassed.set(_bypassed.get() | {cls})
         try:
             yield
         finally:
-            cls.perms_disabled = original
+            _bypassed.reset(token)
+
+    @classmethod
+    def _perms_bypassed(cls) -> bool:
+        """True if the class is switched off or a bypass_perms block of it or a parent is open here."""
+        return cls.perms_disabled or any(issubclass(cls, c) for c in _bypassed.get())
+
+    @property
+    def is_writable(self) -> bool:
+        """What can_write() answers for the current user; True outside a request.
+
+        ``_can_read``, ``_can_write`` and ``_can_create`` rules must return False and never raise:
+        a ``ForbiddenError`` raised by a rule rolls the session back once per listed row.
+        """
+        if not has_request_context():
+            return True
+        try:
+            return self.can_write()
+        except Exception:  # a flag in a dump must not fail the response
+            return False
 
     def _should_bypass_perms(self) -> bool:
-        return self.perms_disabled or not has_request_context()
+        # self.perms_disabled: a single record can be switched off too.
+        return self.perms_disabled or self._perms_bypassed() or not has_request_context()
 
     @classmethod
     def _user_bypasses_perms(cls, user: Any) -> bool:
@@ -68,7 +111,7 @@ class BasePermsModel(SQLABaseModel):
 
         True when perms are disabled, outside a request context, or the user is admin.
         """
-        if cls.perms_disabled or not has_request_context():
+        if cls._perms_bypassed() or not has_request_context():
             return True
         return user is not None and (user.has_role(ROLE_ADMIN) or user.has_role(ROLE_SUPERADMIN))
 
@@ -108,10 +151,10 @@ class BasePermsModel(SQLABaseModel):
         try:
             return check_func()
         except (exceptions.JWTExtendedException, Unauthorized):
-            raise UnauthorizedError("User must be authenticated")
+            raise UnauthorizedError("User must be authenticated.")
         except RuntimeError as e:
             if not has_request_context():
-                raise UnauthorizedError("User must be authenticated")
+                raise UnauthorizedError("User must be authenticated.")
             raise e
 
     def can_write(self, user: Any = None) -> bool:
@@ -253,9 +296,7 @@ class BasePermsModel(SQLABaseModel):
             raise ForbiddenError(
                 operation=action,
                 resource_type=self.__class__.__name__,
-                resource_id=self.id,
-                reason=reason,
-                user_id=str(user_id) if user_id else None,
+                resource_id=None if action == "create" else self.id,
             )
 
     def _get_permission_failure_reason(self, operation: str) -> str | None:
@@ -286,29 +327,32 @@ class BasePermsModel(SQLABaseModel):
             return "not authenticated"
         return None  # Generic "permission denied"
 
-    def save(self, commit: bool = True) -> Self:
+    @rollback_session_on_refusal
+    def save(self, commit: bool = True, *, session: Session | None = None) -> Self:
         """Extend BaseModel save with permission checks."""
         state = cast(InstanceState[Any], sa.inspect(self))
         if getattr(state, "transient", False) or getattr(state, "pending", False):
             self._check_permission("create")
         else:
             self._check_permission("write")
-        return super().save(commit=commit)
+        return super().save(commit=commit, session=session)
 
-    def update(self, commit: bool = True, **kwargs: Any) -> None:
+    @rollback_session_on_refusal
+    def update(self, commit: bool = True, *, session: Session | None = None, **kwargs: Any) -> None:
         """Refuse before touching anything: save() only sees the record with the new values."""
         state = cast(InstanceState[Any], sa.inspect(self))
         if not (getattr(state, "transient", False) or getattr(state, "pending", False)):
             self._check_permission("write")
-        super().update(commit=commit, **kwargs)
+        super().update(commit=commit, session=session, **kwargs)
 
-    def delete(self, commit: bool = True) -> None:
+    @rollback_session_on_refusal
+    def delete(self, commit: bool = True, *, session: Session | None = None) -> None:
         """Extend BaseModel delete with permission checks."""
         self._check_permission("delete")
-        return super().delete(commit=commit)
+        return super().delete(commit=commit, session=session)
 
     @classmethod
-    def get_by(cls, **kwargs: Any) -> Self | None:
+    def get_by(cls, *, session: Session | None = None, **kwargs: Any) -> Self | None:
         """Get resource by field values with permission check.
 
         Returns:
@@ -320,7 +364,7 @@ class BasePermsModel(SQLABaseModel):
         """
         from flask import current_app
 
-        res = super().get_by(**kwargs)
+        res = super().get_by(session=session, **kwargs)
         if res is None:
             return None
 
@@ -330,7 +374,9 @@ class BasePermsModel(SQLABaseModel):
         if current_app and current_app.config.get("RETURN_404_ON_ACCESS_DENIED"):
             return None
 
-        raise ForbiddenError(f"User not allowed to read resource: {res}")
+        # After a lookup by other columns the caller never sent the id and must not learn it.
+        resource_id = res.id if "id" in kwargs else None
+        raise ForbiddenError(operation="read", resource_type=cls.__name__, resource_id=resource_id)
 
     def check_create(
         self, val: list[Any] | set[Any] | tuple[Any, ...] | object, _visited: set[int] | None = None
@@ -354,7 +400,7 @@ class BasePermsModel(SQLABaseModel):
 
         if isinstance(val, BasePermsModel):
             if getattr(sa.inspect(val), "transient", False) and not val.can_create():
-                raise ForbiddenError(f"User not allowed to create resource: {val}")
+                raise ForbiddenError(operation="create", resource_type=type(val).__name__)
         elif isinstance(val, list | set | tuple):
             for x in val:
                 self.check_create(x, _visited=_visited)

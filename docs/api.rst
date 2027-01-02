@@ -23,8 +23,22 @@ SQLAlchemy Base Models
 .. autoclass:: flask_more_smorest.UTCDateTime
    :no-members:
 
+.. autofunction:: flask_more_smorest.hash_password
+   :no-index:
+
+.. autofunction:: flask_more_smorest.check_password
+   :no-index:
+
+.. autofunction:: flask_more_smorest.alembic_render_item
+   :no-index:
+
+.. autofunction:: flask_more_smorest.log_slow_queries
+   :no-index:
+
 Permissions System
 ------------------
+
+``flask_more_smorest.ROLE_ADMIN`` is the name of the admin role.
 
 .. autosummary::
 

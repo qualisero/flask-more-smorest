@@ -17,11 +17,11 @@ functions to simplify testing with JWT authentication.
 Context Managers
 ~~~~~~~~~~~~~~~~
 
-``as_user(client, user_id, additional_claims=None)``
+``as_user(client, user, additional_claims=None)``
   Context manager to set JWT authentication for a user in test requests.
 
-``as_admin(client, user_id, additional_claims=None, roles=None)``
-  Context manager to set JWT authentication for an admin user in test requests.
+``as_admin(client, user, additional_claims=None)``
+  Same, but raises ``ValueError`` when the user is not an admin.
 
 Utility Functions
 ~~~~~~~~~~~~~~~~~
@@ -47,8 +47,8 @@ Testing authenticated endpoints:
             user.save()
 
         # Test authenticated endpoint
-        with as_user(client, str(user.id)):
-            response = client.get("/api/users/me/")
+        with as_user(client, user):
+            response = client.get("/api/users/me")
             assert response.status_code == 200
             assert response.json["email"] == "test@example.com"
 
@@ -68,7 +68,7 @@ Testing admin-only endpoints:
             admin.roles.append(UserRole(user=admin, role=BaseRoleEnum.ADMIN))
 
         # Test admin-only endpoint
-        with as_admin(client, str(admin.id)):
+        with as_admin(client, admin):
             response = client.get("/api/users/")
             assert response.status_code == 200
 
@@ -82,56 +82,47 @@ Testing superadmin endpoints:
             admin.save()
             admin.roles.append(UserRole(user=admin, role=BaseRoleEnum.SUPERADMIN))
 
-        with as_admin(client, str(admin.id), roles=["superadmin"]):
+        with as_admin(client, admin):
             response = client.delete("/api/users/123/")
             assert response.status_code == 204
 
 As User Context Manager
 -----------------------
 
-.. py:function:: as_user(client, user_id, additional_claims=None)
+.. py:function:: as_user(client, user, additional_claims=None)
 
    Context manager to set JWT authentication for a user in test requests.
 
    :param FlaskClient client: Flask test client
-   :param str user_id: User ID to authenticate as (string representation of UUID)
+   :param user: User to authenticate as, or its id (string or UUID)
    :param dict additional_claims: Optional additional JWT claims to include in the token
 
    Example:
 
    .. code-block:: python
 
-       with as_user(client, str(user.id), additional_claims={"custom_claim": "value"}):
-           response = client.get("/api/users/me/")
+       with as_user(client, user, additional_claims={"custom_claim": "value"}):
+           response = client.get("/api/users/me")
            # Token will include custom_claim
 
 As Admin Context Manager
 -------------------------
 
-.. py:function:: as_admin(client, user_id, additional_claims=None, roles=None)
+.. py:function:: as_admin(client, user, additional_claims=None)
 
-   Context manager to set JWT authentication for an admin user in test requests.
-
-   This is a convenience wrapper around :func:`as_user` that automatically adds
-   admin role claims to the JWT token.
+   Like :func:`as_user`, but first checks that the user has the admin role. It grants no role.
 
    :param FlaskClient client: Flask test client
-   :param str user_id: Admin user ID to authenticate as (string representation of UUID)
+   :param user: Admin user to authenticate as, or its id (string or UUID)
    :param dict additional_claims: Optional additional JWT claims to include in the token
-   :param list roles: List of roles to assign (default: ["admin"]). Use ["superadmin"]
-       for superadmin privileges.
+   :raises ValueError: ``as_admin needs a user with the admin role``
 
    Example:
 
    .. code-block:: python
 
-       # Default admin role
-       with as_admin(client, str(admin.id)):
+       with as_admin(client, admin):
            response = client.get("/api/users/")
-
-       # Superadmin role
-       with as_admin(client, str(admin.id), roles=["superadmin"]):
-           response = client.delete("/api/users/123/")
 
 Clear Registration
 ------------------
@@ -187,13 +178,13 @@ Create reusable test fixtures:
 
     def test_authenticated_endpoint(client, test_user):
         """Test authenticated endpoint with fixture."""
-        with as_user(client, str(test_user.id)):
-            response = client.get("/api/users/me/")
+        with as_user(client, test_user):
+            response = client.get("/api/users/me")
             assert response.status_code == 200
 
     def test_admin_endpoint(client, test_admin):
         """Test admin endpoint with fixture."""
-        with as_admin(client, str(test_admin.id)):
+        with as_admin(client, test_admin):
             response = client.get("/api/users/")
             assert response.status_code == 200
 
@@ -246,12 +237,12 @@ Test permission-based access control:
         assert response.status_code == 403
 
         # Owner can read private article
-        with as_user(client, str(owner.id)):
+        with as_user(client, owner):
             response = client.get(f"/api/articles/{private_article.id}/")
             assert response.status_code == 200
 
         # Admin can read all articles
-        with as_admin(client, str(admin.id)):
+        with as_admin(client, admin):
             response = client.get(f"/api/articles/{private_article.id}/")
             assert response.status_code == 200
 
@@ -294,8 +285,8 @@ to reset between tests:
         user = User(email="test@example.com", password="password123")
         user.save()
 
-        with as_user(client, str(user.id)):
-            response = client.get("/api/users/me/")
+        with as_user(client, user):
+            response = client.get("/api/users/me")
             assert response.status_code == 200
 
 Common Patterns
@@ -319,17 +310,17 @@ Test multiple roles:
             superadmin.roles.append(UserRole(user=superadmin, role=BaseRoleEnum.SUPERADMIN))
 
         # Regular user: 403 on admin endpoint
-        with as_user(client, str(regular.id)):
+        with as_user(client, regular):
             response = client.get("/api/users/")
             assert response.status_code == 403
 
         # Admin: 200 on admin endpoint
-        with as_admin(client, str(admin.id)):
+        with as_admin(client, admin):
             response = client.get("/api/users/")
             assert response.status_code == 200
 
         # Superadmin: can delete
-        with as_admin(client, str(superadmin.id), roles=["superadmin"]):
+        with as_admin(client, superadmin):
             response = client.delete(f"/api/users/{regular.id}/")
             assert response.status_code == 204
 
@@ -343,8 +334,8 @@ Test with additional claims:
             user.save()
 
         # Test endpoint that reads custom claims
-        with as_user(client, str(user.id), additional_claims={"tenant_id": "12345"}):
-            response = client.get("/api/users/me/")
+        with as_user(client, user, additional_claims={"tenant_id": "12345"}):
+            response = client.get("/api/users/me")
             assert response.status_code == 200
             # Endpoint can now access tenant_id from JWT claims
 
@@ -357,15 +348,15 @@ Test multiple requests in one context:
             user = User(email="test@example.com", password="password123")
             user.save()
 
-        with as_user(client, str(user.id)):
+        with as_user(client, user):
             # All requests in this block are authenticated
-            response1 = client.get("/api/users/me/")
+            response1 = client.get("/api/users/me")
             assert response1.status_code == 200
 
             response2 = client.get("/api/users/")
             assert response2.status_code == 200
 
-            response3 = client.patch("/api/users/me/", json={"email": "new@example.com"})
+            response3 = client.patch("/api/users/me", json={"email": "new@example.com"})
             assert response3.status_code == 200
 
 .. seealso::

@@ -2,9 +2,10 @@ import logging
 import uuid
 from typing import Any
 
-from flask import Flask
+from flask import Flask, Response
 from flask_jwt_extended import JWTManager
 
+from ..error.exceptions import UnauthorizedError
 from .models.abstract_user import AbstractUser
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,26 @@ def init_jwt(app: Flask) -> None:
     # flask-jwt-extended registers its error handlers on init_app only for the app it
     # was constructed with; there is no public API to attach them to another app.
     jwt._set_error_handler_callbacks(app)  # pyright: ignore[reportPrivateUsage]
+
+    # Routes with @jwt_required() answer like the library, not with {"msg": ...}.
+    def _unauthorized(*_: object) -> Response:
+        return UnauthorizedError("Missing or invalid token.").make_error_response()
+
+    for register in (
+        jwt.unauthorized_loader,
+        jwt.invalid_token_loader,
+        jwt.expired_token_loader,
+        jwt.user_lookup_error_loader,
+        jwt.token_verification_failed_loader,
+        jwt.needs_fresh_token_loader,
+        jwt.revoked_token_loader,
+    ):
+        register(_unauthorized)
+
+    # PyJWT only checks "exp" when present: refuse tokens that never expire.
+    @jwt.token_verification_loader
+    def _has_exp(_header: dict[str, Any], payload: dict[str, Any]) -> bool:
+        return "exp" in payload
 
     # Set up user_identity_lookup for JWT
     @jwt.user_identity_loader

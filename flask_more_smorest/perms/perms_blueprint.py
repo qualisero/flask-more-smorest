@@ -20,6 +20,7 @@ class PermsBlueprintMixin:
     decorators for marking endpoints with special access levels:
     - public_endpoint: Accessible without authentication
     - admin_endpoint: Requires admin privileges
+    - role_endpoint: Requires one of the given roles
 
     Example:
         >>> class MyBlueprint(Blueprint, PermsBlueprintMixin):
@@ -107,6 +108,23 @@ class PermsBlueprintMixin:
         else:
             func.__doc__ += " | 🔑 Admin only"
         return func
+
+    def role_endpoint[F: Callable[..., Any]](self, *roles: str) -> Callable[[F], F]:
+        """Decorator to restrict an endpoint to users with one of `roles`; admins always pass.
+
+        Example:
+            >>> @bp.route('/reports')
+            >>> @bp.role_endpoint("MANAGER")
+            >>> def reports():
+            ...     return []
+        """
+
+        def decorator(func: F) -> F:
+            func._roles = tuple(r.upper() for r in roles)  # pyright: ignore[reportFunctionMemberAccess]
+            func.__doc__ = f"{func.__doc__ or 'Restricted endpoint'} | 🔑 Roles: {', '.join(roles)}"
+            return func
+
+        return decorator
 
 
 class PermsBlueprint(CRUDBlueprintBase, PermsBlueprintMixin):

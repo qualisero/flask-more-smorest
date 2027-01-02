@@ -7,6 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Breaking release. See the [migration guide](docs/migration-0.21.rst) for the database changes and
+the full list.
+
+### Changed (breaking)
+
+- Tables: `user` is now `users`, `email` is `String(255)`, role rows are unique per user, role and
+  domain, domain names are unique, and timestamp defaults are UTC (`DATETIME(6)` on MySQL and MariaDB).
+- Passwords and tokens: `password` is now `password_hash`, users need `old_password` only for their
+  own password, and tokens without `exp` are refused.
+- Roles: nobody changes their own roles or disables or deletes their own account, and role changes
+  are checked against the rules of the role rows.
+- `set_roles()` leaves `role_names` equal to the given names and changes global rows only; dropping
+  a name held in a domain raises a 422.
+- Only admins create domains.
+- With the default `User` model, an admin can read the account of another admin (it was 403).
+- Data access: `delete()` only marks a soft-delete record, and overrides of `get_by`, `save`,
+  `update` and `delete` must accept `session=`.
+- Schemas: separate Read, Create and Update bodies; relationships only where
+  `__schema_relationships__` names them; server-set columns are read-only; generated schemas no
+  longer show or accept the stored `token` of a token model.
+- Errors: validation errors are problem+json with `errors`, and error texts changed.
+- `is_writable` of a permission model is what `can_write()` answers for the current user.
+- A caller that is not an admin, or has no login, cannot create an owned record with another user's
+  `user_id` (403); override `_can_create` to allow it.
+- Framework errors (404, 405, ...) and `abort()` answer problem+json, without `code`.
+- `UserCreate` and `UserUpdate` refuse a malformed `email` (422).
+- `UserCreate` and `UserUpdate` refuse a role name that is not in the new config key `ROLES` (422),
+  and the OpenAPI document lists the names. The default is `SUPERADMIN`, `ADMIN` and `USER`: set
+  `ROLES` if your project has other role names.
+- Routes: `POST` answers 201, `max_page_size` is 100, the health body has no `version`, and
+  `as_admin` takes no `roles=`.
+- OpenAPI: version 3.1.0, path parameters named `<model>_id`, new security and error entries.
+
+### Added
+
+- `alembic_render_item`, so that Alembic revisions keep `DATETIME(6)`.
+- `hash_password`, `check_password` and `last_login_at` on login.
+- `role_names`, `set_roles()`, `role_endpoint` and `ROLE_ADMIN`.
+- `session=` on the model methods, and `log_slow_queries()`.
+- `__schema_relationships__` and `__schema_exclude__`.
+
+### Removed
+
+- `generate_password_hash` and `check_password_hash`.
+- The `roles=` argument of `as_admin`.
+- The `code`/`status` body of validation errors, and the reason in 403 responses.
+
+### Fixed
+
+- With marshmallow 3, a generated schema loads the value of an enum column. It raised `TypeError`.
+
 ## [0.20.4] - 2026-12-31
 
 ### Security

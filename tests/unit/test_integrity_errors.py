@@ -456,7 +456,7 @@ class TestToApiExceptionMapping:
         with app.app_context():
             exc = make_pg_exc(
                 "23505",
-                table_name="user",
+                table_name="users",
                 message_detail="Key (email)=(a@b.c) already exists.",
             )
             result = to_api_exception(exc)
@@ -673,7 +673,7 @@ class TestSanitisedHandlersOutsideDebug:
         with caplog.at_level("WARNING"):
             res = prod_client.get("/data-error")
         assert res.status_code == 422
-        assert res.get_json()["detail"] == "A value is out of range or too long"
+        assert res.get_json()["detail"] == "A value is out of range or too long."
         assert "Data error" in caplog.text
         assert "code=1264) in data_error" in caplog.text
         for text in (res.get_data(as_text=True), caplog.text):

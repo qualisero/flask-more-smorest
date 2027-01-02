@@ -162,7 +162,7 @@ class TestCRUDIntegration:
                 }
                 response = client.post("/api/products/", json=product_data)
                 # CRUD blueprint returns 200 for POST
-                assert response.status_code == 200
+                assert response.status_code == 201
 
                 data = response.get_json()
                 assert data["name"] == "Test Product"
@@ -403,9 +403,9 @@ class TestIndexPagination:
         with app.app_context(), product_model.bypass_perms():
             assert client.get(f"{url}?page_size={page_size}").status_code == status
 
-    @pytest.mark.parametrize("default_page_size", [None, 0, 11])
+    @pytest.mark.parametrize("default_page_size", [0, 11])
     def test_max_page_size_refuses_a_default_outside_it(
-        self, app: Flask, api: Api, product_model: type[BaseModel], default_page_size: int | None
+        self, app: Flask, api: Api, product_model: type[BaseModel], default_page_size: int
     ) -> None:
         with pytest.raises(ValueError, match="max_page_size"):
             self._client(app, api, product_model, default_page_size=default_page_size, max_page_size=10)

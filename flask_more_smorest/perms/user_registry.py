@@ -227,13 +227,13 @@ def init_fms(
             raise TypeError(f"setting must be a subclass of AbstractUserSetting, got {setting}")
 
         # Validate User model tablename for compatibility with HasUserMixin foreign keys
-        if hasattr(user, "__tablename__") and user.__tablename__ != "user":
+        if hasattr(user, "__tablename__") and user.__tablename__ != "users":
             import warnings
 
             warnings.warn(
-                f"User model uses __tablename__ = '{user.__tablename__}' instead of 'user'. "
+                f"User model uses __tablename__ = '{user.__tablename__}' instead of 'users'. "
                 f"This may cause issues with default Domain/UserRole/Token/UserSetting models. "
-                f"Consider using __tablename__ = 'user' or providing custom implementations for all models.",
+                f"Consider using __tablename__ = 'users' or providing custom implementations for all models.",
                 UserWarning,
                 stacklevel=2,
             )

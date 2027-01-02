@@ -868,6 +868,7 @@ def test_setting_create_permissions_system_flag(app: Flask, db_session: None) ->
 
 def test_mixin_functionality_timestamp(app: Flask, db_session: None) -> None:
     """Test TimestampMixin fields are present and functional."""
+    Api(app).register_blueprint(CustomUserBlueprint(register=False))
     user: CustomUser = CustomUser(email="user@example.com")
     user.set_password("secret")
     db.session.add(user)
@@ -878,6 +879,11 @@ def test_mixin_functionality_timestamp(app: Flask, db_session: None) -> None:
     assert hasattr(user, "email_verified_at")
     assert user.last_login_at is None
     assert user.email_verified_at is None
+
+    resp = app.test_client().post("/api/users/login/", json={"email": "user@example.com", "password": "secret"})
+    assert resp.status_code == 200
+    db.session.refresh(user)
+    assert user.last_login_at is not None
 
 
 def test_mixin_functionality_profile(app: Flask, db_session: None) -> None:
@@ -943,8 +949,8 @@ def test_fully_extended_hard_delete_cascades(app: Flask, db_session: None) -> No
     db.session.commit()
 
     # Hard delete the user (bypass permission checks for testing cascade behavior)
-    with CustomUser.bypass_perms():
-        user.delete(commit=True)
+    db.session.delete(user)  # user.delete() only marks a soft-delete model
+    db.session.commit()
 
     # All related records should be cascade deleted
     assert db.session.query(CustomUserRole).count() == 0
@@ -1003,8 +1009,8 @@ def test_fully_extended_hard_delete_after_soft_delete(app: Flask, db_session: No
     assert user.is_deleted is True
 
     # Then hard delete (should cascade)
-    with CustomUser.bypass_perms():
-        user.delete(commit=True)
+    db.session.delete(user)  # user.delete() only marks a soft-delete model
+    db.session.commit()
 
     # All related records should be cascade deleted
     assert db.session.query(CustomUserRole).count() == 0
@@ -1064,8 +1070,8 @@ def test_fully_extended_hard_delete_after_restore(app: Flask, db_session: None) 
     assert user.is_deleted is False
 
     # Hard delete should still cascade
-    with CustomUser.bypass_perms():
-        user.delete(commit=True)
+    db.session.delete(user)  # user.delete() only marks a soft-delete model
+    db.session.commit()
     assert db.session.query(CustomToken).count() == 0
 
 

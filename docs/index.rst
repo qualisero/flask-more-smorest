@@ -94,7 +94,7 @@ Get instant authentication with ``UserBlueprint``:
    user_bp = UserBlueprint(register=False)
    api.register_blueprint(user_bp)
 
-This provides ``POST /api/users/login/``, ``GET /api/users/me/``, and full CRUD for user management.
+This provides ``POST /api/users/login/``, ``GET /api/users/me``, and full CRUD for user management.
 
 Documentation Contents
 ----------------------
@@ -112,6 +112,7 @@ Documentation Contents
    crud
    user-models
    testing
+   migration-0.21
 
 .. toctree::
    :maxdepth: 3

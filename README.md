@@ -159,13 +159,13 @@ init_fms(
 )
 
 # Instant login and profile endpoints
-user_bp = UserBlueprint(register=False)  # Creates /api/users/login/ and /api/users/me/
+user_bp = UserBlueprint(register=False)  # Creates /api/users/login/ and /api/users/me
 api.register_blueprint(user_bp)
 ```
 
 This provides:
 - `POST /api/users/login/` - JWT authentication
-- `GET /api/users/me/` - Current user profile
+- `GET /api/users/me` - Current user profile
 - Full CRUD for user management
 - Role-based permissions
 
@@ -181,8 +181,6 @@ from flask_more_smorest.sqla import db
 from sqlalchemy.orm import Mapped, mapped_column
 
 class Employee(AbstractUser):
-    email: Mapped[str] = mapped_column(db.String(128), unique=True, nullable=False)
-    password: Mapped[bytes | None] = mapped_column(db.LargeBinary(128), nullable=True)
     is_enabled: Mapped[bool] = mapped_column(db.Boolean(), default=True)
     employee_id: Mapped[str] = mapped_column(db.String(32), unique=True)
     department: Mapped[str] = mapped_column(db.String(100))
@@ -263,7 +261,6 @@ curl http://localhost:5000/health
 {
   "status": "healthy",
   "timestamp": "2026-01-11T08:30:00+00:00",
-  "version": "0.9.2",
   "database": "connected"
 }
 ```
@@ -323,15 +320,17 @@ with User.bypass_perms():
     user.save()
 
 # Test authenticated endpoint
-with as_user(client, str(user.id)):
-    response = client.get("/api/users/me/")
+with as_user(client, user):
+    response = client.get("/api/users/me")
     assert response.status_code == 200
 
 # Test admin endpoint
-admin = User(email="admin@example.com", password="password123")
-admin.roles.append(UserRole(user=admin, role=BaseRoleEnum.ADMIN))
+with User.bypass_perms():
+    admin = User(email="admin@example.com", password="password123")
+    admin.roles.append(UserRole(user=admin, role=BaseRoleEnum.ADMIN))
+    admin.save()
 
-with as_admin(client, str(admin.id)):
+with as_admin(client, admin):
     response = client.get("/api/users/")
     assert response.status_code == 200
 ```

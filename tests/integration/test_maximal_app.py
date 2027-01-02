@@ -434,14 +434,9 @@ class TestMaximalFeatureIntegration:
         response = auth_client.get("/api/articles/", query_string={"page": 0, "page_size": 10})
         assert response.status_code == 422
 
-        # page_size=0 should disable limit/offset and return all resources
+        # page_size=0 (all rows) is refused under the default maximum
         response = auth_client.get("/api/articles/", query_string={"page": 1, "page_size": 0})
-        assert response.status_code == 200
-        data = response.get_json()
-        assert len(data) == 25
-        pagination_meta = json.loads(response.headers["X-Pagination"])
-        assert pagination_meta["total"] == 25
-        assert pagination_meta["total_pages"] == 1
+        assert response.status_code == 422
 
     def test_complete_article_lifecycle(
         self,
@@ -459,7 +454,7 @@ class TestMaximalFeatureIntegration:
         }
         response = auth_client.post("/api/articles/", json=article_data)
         # CRUD blueprint returns 200 for POST
-        assert response.status_code == 200, response.data
+        assert response.status_code == 201, response.data
         article = response.get_json()
         article_id = article["id"]
 
@@ -719,7 +714,7 @@ class TestMaximalFeatureIntegration:
             "published": True,
         }
         create_resp = auth_client.post("/api/articles/", json=article_data)
-        assert create_resp.status_code == 200
+        assert create_resp.status_code == 201
         article_id = create_resp.get_json()["id"]
 
         resp = auth_client.delete(f"/api/articles/{article_id}")
@@ -742,9 +737,9 @@ class TestMaximalFeatureIntegration:
         # Test MethodView-based CRUD endpoints
         assert spec["paths"]["/api/articles/"]["get"]["operationId"] == "listArticle"
         assert spec["paths"]["/api/articles/"]["post"]["operationId"] == "createArticle"
-        assert spec["paths"]["/api/articles/{articles_id}"]["get"]["operationId"] == "getArticle"
-        assert spec["paths"]["/api/articles/{articles_id}"]["patch"]["operationId"] == "updateArticle"
-        assert spec["paths"]["/api/articles/{articles_id}"]["delete"]["operationId"] == "deleteArticle"
+        assert spec["paths"]["/api/articles/{article_id}"]["get"]["operationId"] == "getArticle"
+        assert spec["paths"]["/api/articles/{article_id}"]["patch"]["operationId"] == "updateArticle"
+        assert spec["paths"]["/api/articles/{article_id}"]["delete"]["operationId"] == "deleteArticle"
 
         # Verify all paths have operationIds
         missing_operation_ids = []
@@ -935,9 +930,8 @@ class TestMaximalFeatureIntegration:
         article = Article(title="Test", content="Content", published=True, author_id=test_user.id)
         article.save()
 
-        # We can force perms_disabled = True explicitly.
         with Article.bypass_perms():
-            assert Article.perms_disabled is True
+            assert Article._perms_bypassed() is True
             article.delete()
 
         assert Article.get(article.id) is None

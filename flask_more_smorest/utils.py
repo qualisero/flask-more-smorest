@@ -4,6 +4,7 @@ This module provides common utility functions for password hashing
 and string case conversion.
 """
 
+import functools
 import re
 
 import bcrypt
@@ -16,55 +17,38 @@ def validate_password_length(value: str) -> None:
         raise ValidationError("Password cannot be longer than 72 bytes.")
 
 
-def generate_password_hash(password: str | bytes) -> bytes:
+def hash_password(password: str) -> str:
     """Generate a secure bcrypt hash for a password.
 
-    Args:
-        password: The password to hash (string or bytes)
-
-    Returns:
-        The hashed password as bytes
-
     Example:
-        >>> hashed = generate_password_hash("my_secure_password")
-        >>> isinstance(hashed, bytes)
+        >>> check_password("secret", hash_password("secret"))
         True
     """
-    if isinstance(password, str):
-        password = password.encode("utf-8")
-    return bcrypt.hashpw(password, bcrypt.gensalt())
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode()
 
 
-def check_password_hash(password: str | bytes | None, hashed: bytes | str | None) -> bool:
+def check_password(password: str, password_hash: str | None) -> bool:
     """Check if a password matches a bcrypt hash.
 
-    Args:
-        password: The password to check (string or bytes)
-        hashed: The hashed password to compare against (bytes or string)
-
     Returns:
-        True if the password matches the hash, False otherwise
-
-    Example:
-        >>> hashed = generate_password_hash("password123")
-        >>> check_password_hash("password123", hashed)
-        True
-        >>> check_password_hash("wrong", hashed)
-        False
+        True if the password matches the hash, False otherwise (also when there is no hash)
     """
-    if password is None or hashed is None:
+    if not isinstance(password, str) or password_hash is None:
         return False
-    if isinstance(password, str):
-        password = password.encode("utf-8")
-    if isinstance(hashed, str):
-        hashed = hashed.encode("utf-8")
+    encoded = password.encode("utf-8")
     # bcrypt 4 silently truncates at 72 bytes; bcrypt 5 raises. Reject explicitly on both.
-    if len(password) > 72:
+    if len(encoded) > 72:
         return False
     try:
-        return bcrypt.checkpw(password, hashed)
+        return bcrypt.checkpw(encoded, password_hash.encode("utf-8"))
     except ValueError:
         return False
+
+
+@functools.cache
+def dummy_hash() -> str:
+    """Hash to check against when no user matches, so both login failures take as long."""
+    return hash_password("dummy-password")
 
 
 def convert_snake_to_camel(word: str) -> str:

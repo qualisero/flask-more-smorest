@@ -225,7 +225,7 @@ class TestPostArgSchema:
             with item_model.bypass_perms():
                 url = self._post_url(app)
                 resp = client.post(url, json={"name": "Aladdin", "secret_code": "open-sesame"})
-                assert resp.status_code == 200
+                assert resp.status_code == 201
                 data = resp.get_json()
                 assert data["name"] == "Aladdin"
                 # Response schema omits secret_code
@@ -266,7 +266,7 @@ class TestPostArgSchema:
                 url = self._post_url(app)
                 # ResponseSchema only requires name (no secret_code), so this succeeds
                 resp = client.post(url, json={"name": "Ali Baba"})
-                assert resp.status_code == 200
+                assert resp.status_code == 201
                 data = resp.get_json()
                 assert data["name"] == "Ali Baba"
                 rows = item_model.query.all()
@@ -320,7 +320,7 @@ class TestPostArgSchema:
             # The invite code is enforced
             assert client.post(url, json={"name": "Morgiana", "invite_code": "wrong"}).status_code == 422
             resp = client.post(url, json={"name": "Morgiana", "invite_code": "open-sesame"})
-            assert resp.status_code == 200
+            assert resp.status_code == 201
             assert resp.get_json()["name"] == "Morgiana"
             rows = item_model.query.all()
             assert len(rows) == 1
@@ -367,7 +367,7 @@ class TestPostArgSchema:
         with app.app_context(), item_model.bypass_perms():
             url = self._post_url(app)
             resp = client.post(url, json={"name": "Ali Baba", "update": "not-a-method"})
-            assert resp.status_code == 200
+            assert resp.status_code == 201
             rows = item_model.query.all()
             assert len(rows) == 1
             assert rows[0].name == "Ali Baba"
@@ -420,7 +420,7 @@ class TestPostArgSchema:
                 url = self._post_url(app)
                 assert client.post(url, json={"name": "Morgiana"}).status_code == 422
                 resp = client.post(url, json={"name": "Morgiana", "invite_code": "open-sesame"})
-                assert resp.status_code == 200
+                assert resp.status_code == 201
                 assert "invite_code" not in resp.get_json()
                 rows = item_model.query.all()
                 assert len(rows) == 1

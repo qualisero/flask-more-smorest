@@ -40,7 +40,7 @@ class AbstractDomain(BasePermsModel):
         class CustomDomain(AbstractDomain):
             __tablename__ = "domain"
 
-            name: Mapped[str] = mapped_column(db.String(255), nullable=False)
+            name: Mapped[str] = mapped_column(db.String(255), unique=True, nullable=False)
             display_name: Mapped[str] = mapped_column(db.String(255), nullable=False)
             active: Mapped[bool] = mapped_column(db.Boolean, default=True, nullable=False)
 
@@ -53,9 +53,17 @@ class AbstractDomain(BasePermsModel):
     __tablename__ = "domain"
     __table_args__ = {"extend_existing": True}  # noqa: RUF012
 
-    name: Mapped[str] = mapped_column(sa.String(255), nullable=False)
+    name: Mapped[str] = mapped_column(sa.String(255), unique=True, nullable=False)
     display_name: Mapped[str] = mapped_column(sa.String(255), nullable=False)
     active: Mapped[bool] = mapped_column(sa.Boolean(), default=True, nullable=False)
+
+    def _can_create(self, user: Any) -> bool:
+        """Only admins create domains.
+
+        Args:
+            user: The current authenticated user, or None
+        """
+        return user is not None and user.is_admin
 
 
 class AbstractUserRole(BasePermsModel):
@@ -81,7 +89,7 @@ class AbstractUserRole(BasePermsModel):
 
             user_id: Mapped[uuid.UUID] = mapped_column(
                 sa.Uuid(as_uuid=True),
-                db.ForeignKey("user.id"),
+                db.ForeignKey("users.id"),
                 nullable=False
             )
             domain_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -98,9 +106,9 @@ class AbstractUserRole(BasePermsModel):
 
     __abstract__ = True  # No table is created
     __tablename__ = "user_role"
-    __table_args__ = {"extend_existing": True}  # noqa: RUF012
+    __table_args__ = (sa.UniqueConstraint("user_id", "role", "domain_id"), {"extend_existing": True})
 
-    user_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), sa.ForeignKey("user.id"), nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), sa.ForeignKey("users.id"), nullable=False)
     domain_id: Mapped[uuid.UUID | None] = mapped_column(
         sa.Uuid(as_uuid=True),
         sa.ForeignKey("domain.id"),
@@ -184,7 +192,7 @@ class AbstractUserRole(BasePermsModel):
     @classmethod
     def _user_bypasses_perms(cls, user: Any) -> bool:
         """Role rows keep their own rules: admins never bypass them."""
-        return cls.perms_disabled or not has_request_context()
+        return cls._perms_bypassed() or not has_request_context()
 
     def _can_write(self, user: Any) -> bool:
         """Admins manage plain roles, superadmins manage every role, nobody manages their own elevated role.

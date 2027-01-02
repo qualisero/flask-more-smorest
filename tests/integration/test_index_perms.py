@@ -458,7 +458,7 @@ class TestBypassPerms:
         users: dict[str, Any],
         tokens: dict[str, str],
     ) -> None:
-        """bypass_perms() sets perms_disabled; _user_bypasses_perms returns True → no WHERE clause."""
+        """Inside bypass_perms(), _user_bypasses_perms returns True → no WHERE clause."""
         with NoteModel.bypass_perms():
             db_session.add(NoteModel(body="a-note", user_id=users["a"].id))
             db_session.add(NoteModel(body="b-note", user_id=users["b"].id))
@@ -470,7 +470,7 @@ class TestBypassPerms:
         resp_normal = client.get("/notes/", headers=_auth(tokens["a"]))
         assert len(resp_normal.get_json()) == 1
 
-        # bypass_perms: perms_disabled=True → all rows returned
+        # bypass_perms: all rows returned
         with NoteModel.bypass_perms():
             resp_bypass = client.get("/notes/", headers=_auth(tokens["a"]))
         assert len(resp_bypass.get_json()) == 2

@@ -44,6 +44,9 @@ Override these methods to implement custom permissions. The ``current_user`` par
 - ``_can_write(self, current_user) -> bool``: Called when updating a resource
 - ``_can_create(self, current_user) -> bool``: Called when creating a resource (class method)
 
+These rules must return ``False`` and never raise: a rule that raises ``ForbiddenError`` rolls the
+session back once per listed row (``is_writable``).
+
 Public API methods that enforce permissions:
 
 - ``can_read() -> bool``: Check if current user can read this resource
@@ -109,6 +112,18 @@ Unified mixin with two configurable modes:
 
    Both modes benefit from **admin bypass** in ``BasePermsModel``,
    so admins can access all resources.
+
+Role-Restricted Endpoints
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``role_endpoint`` on a blueprint restricts a route to users with one of the roles. Admins always pass.
+
+.. code-block:: python
+
+   @articles.route("/reports")
+   @articles.role_endpoint("EDITOR", "MANAGER")
+   def reports():
+       return []
 
 Bypassing Permissions
 ---------------------

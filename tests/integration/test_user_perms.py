@@ -41,7 +41,7 @@ def custom_models() -> SimpleNamespace:
     class CustomUserModel(ProfileMixin, AbstractUser):
         """Custom User class that extends the base User class."""
 
-        __tablename__ = "user"
+        __tablename__ = "users"
         bio: Mapped[str | None] = mapped_column(sa.String(500), nullable=True)
         phone_number: Mapped[str | None] = mapped_column(sa.String(20), nullable=True)
         is_verified: Mapped[bool] = mapped_column(sa.Boolean(), default=False)
@@ -65,7 +65,7 @@ def custom_models() -> SimpleNamespace:
         title: Mapped[str] = mapped_column(sa.String(200), nullable=False)
         content: Mapped[str] = mapped_column(sa.Text, nullable=False)
         is_public: Mapped[bool] = mapped_column(sa.Boolean(), default=False)
-        owner_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), sa.ForeignKey("user.id"), nullable=False)
+        owner_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), sa.ForeignKey("users.id"), nullable=False)
         owner: Mapped[CustomUserModel] = relationship(CustomUserModel)
 
         def _can_read(self, user: AbstractUser | None) -> bool:

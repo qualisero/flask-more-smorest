@@ -50,7 +50,7 @@ User Authentication Example:
     ...     schema=Employee.Schema
     ... )
     >>> api.register_blueprint(auth_bp)
-    >>> # Provides: POST /api/users/login/, GET /api/users/me/, and full CRUD
+    >>> # Provides: POST /api/users/login/, GET /api/users/me, and full CRUD
 """
 
 import logging
@@ -82,20 +82,23 @@ from .perms.perms_blueprint import PermsBlueprintMixin as BlueprintAccessMixin
 from .sqla import (
     BaseModel,
     UTCDateTime,
+    alembic_render_item,
     create_migration,
     db,
     downgrade_database,
     init_db,
     init_migrations,
+    log_slow_queries,
     upgrade_database,
 )
 from .sqla.base_model import BaseSchema
-from .utils import convert_snake_to_camel
+from .utils import check_password, convert_snake_to_camel, hash_password
 
 # Type stubs for lazy-loaded objects - provides proper typing without premature import
 if TYPE_CHECKING:
     # User models are typed via perms module delegation
     from .perms import (
+        ROLE_ADMIN,
         AbstractDomain,
         AbstractToken,
         AbstractUser,
@@ -117,6 +120,7 @@ __email__ = "david@qualisero.com"
 __description__ = "Enhanced Flask-Smorest blueprints with automatic CRUD operations and extensible user management"
 
 __all__ = [
+    "ROLE_ADMIN",
     "AbstractDomain",
     "AbstractToken",
     "AbstractUser",
@@ -140,9 +144,11 @@ __all__ = [
     "UserBlueprint",
     "UserOwnershipMixin",
     "__version__",
+    "alembic_render_item",
     "as_admin",
     # Testing helpers
     "as_user",
+    "check_password",
     "clear_registration",
     "convert_snake_to_camel",
     "create_migration",
@@ -153,11 +159,13 @@ __all__ = [
     "get_current_user",
     "get_current_user_id",
     "get_statements_from_filters",
+    "hash_password",
     "init_db",
     # User models and authentication
     "init_jwt",
     # Migration system
     "init_migrations",
+    "log_slow_queries",
     "upgrade_database",
 ]
 
@@ -166,6 +174,7 @@ def __getattr__(name: str) -> object:
     """Proxy attribute lookups to the perms package for lazy loading."""
 
     delegated_names = {
+        "ROLE_ADMIN",
         "AbstractUser",
         "AbstractUserRole",
         "AbstractDomain",

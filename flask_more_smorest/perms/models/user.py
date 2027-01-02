@@ -8,14 +8,11 @@ from __future__ import annotations
 import enum
 import logging
 import uuid
-from typing import Any, TypeVar, cast
+from typing import TypeVar, cast
 
-import sqlalchemy as sa
 from flask_jwt_extended import current_user as jwt_current_user
 from flask_jwt_extended import exceptions, verify_jwt_in_request
 
-from ...error.exceptions import UnprocessableEntity
-from ...utils import check_password_hash, generate_password_hash
 from ..user_context import AdminRole
 from .abstract_user import AbstractUser
 
@@ -65,7 +62,7 @@ class User(AbstractUser):
         from flask_more_smorest.perms.models import AbstractUser
 
         class CustomUser(AbstractUser):
-            __tablename__ = "user"
+            __tablename__ = "users"
 
             bio: Mapped[str | None] = mapped_column(db.String(500))
             age: Mapped[int | None] = mapped_column(db.Integer)
@@ -80,18 +77,9 @@ class User(AbstractUser):
                 return self.age is not None and self.age >= 18
     """
 
-    __tablename__ = "user"
+    __tablename__ = "users"
     __table_args__ = {"extend_existing": True}  # noqa: RUF012
     PUBLIC_REGISTRATION: bool = False
-
-    def __init__(self, **kwargs: object):
-        """Create new user with optional password hashing."""
-        password = kwargs.pop("password", None)
-        super().__init__(**kwargs)
-        if password:
-            if not isinstance(password, str):
-                raise TypeError("Password must be a string")
-            self.set_password(password)
 
     @classmethod
     def get_current_user(cls: type[UserModelT]) -> UserModelT | None:
@@ -127,39 +115,6 @@ class User(AbstractUser):
             Lowercase email address, or None if email is None
         """
         return email.lower() if email else None
-
-    def set_password(self, password: str) -> None:
-        """Set password with secure hashing."""
-        self.password = generate_password_hash(password)
-
-    def is_password_correct(self, password: str) -> bool:
-        """Check if provided password matches stored hash."""
-        if self.password is None:
-            return False
-        return isinstance(password, str) and check_password_hash(password=password, hashed=self.password)
-
-    def update(self, commit: bool = True, **kwargs: str | int | float | bool | bytes | None) -> None:
-        """Update user with password handling."""
-        password = kwargs.pop("password", None)
-        old_password = kwargs.pop("old_password", None)
-
-        if password and not getattr(self, "perms_disabled", False):
-            if old_password is None:
-                raise UnprocessableEntity(
-                    fields={"old_password": "Cannot be empty"},
-                    message="Must provide old_password to set new password",
-                )
-            if not self.is_password_correct(str(old_password)):
-                raise UnprocessableEntity(
-                    message="Old password is incorrect",
-                    fields={"old_password": "Old password is incorrect"},
-                    location="json",
-                )
-
-        super().update(commit=False, **kwargs)
-        if password:
-            self.set_password(str(password))
-        self.save(commit=commit)
 
     @property
     def is_admin(self) -> bool:
@@ -208,47 +163,6 @@ class User(AbstractUser):
         """List user roles as strings."""
         roles = self.roles
         return [r.role for r in roles]
-
-    def _can_read(self, user: AbstractUser | None) -> bool:
-        """Default read permission: users can read their own profile.
-
-        Args:
-            user: The current authenticated user, or None
-        """
-
-        if not user:
-            return False
-        try:
-            return self.id == user.id
-        except Exception:
-            return False
-
-    @classmethod
-    def _readable_filter(cls, user: Any) -> sa.ColumnElement[bool] | None:
-        """Same self-only rule as _can_read above; subclasses overriding _can_read fall back to per-row."""
-        if cls._can_read is not User._can_read:
-            return None
-        if not user:
-            return sa.false()
-        return cls.id == user.id
-
-    def _can_write(self, user: AbstractUser | None) -> bool:
-        """Default write permission: users can edit their own profile.
-
-        Args:
-            user: The current authenticated user, or None
-        """
-        if not user:
-            return False
-
-        try:
-            if self.id == user.id:
-                return True
-            if self.is_admin:
-                return user.is_superadmin
-            return user.is_admin
-        except Exception:
-            return False
 
     def _can_create(self, user: AbstractUser | None) -> bool:
         """Default create permission: admins can create users, or public registration if enabled.

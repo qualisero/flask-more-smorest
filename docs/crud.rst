@@ -156,6 +156,32 @@ By default, resources are accessed by ``id``. You can customize this:
 
    # Creates URLs like: /api/users/<user_name>
 
+Without ``res_id_param``, the URL parameter is named after the model: ``<article_id>``.
+
+Request and Response Bodies
+---------------------------
+
+Each route uses a schema derived from the blueprint's ``schema``:
+
+- **Read** (responses): all fields but the write-only ones.
+- **Create** (``POST``): all fields but the read-only ones. ``POST`` answers 201.
+- **Update** (``PATCH``): as Create, every field optional, without create-only defaults.
+
+Write bodies ignore read-only fields, so a ``GET`` body can be sent back. Unknown fields give a 422.
+
+Generated schemas hold columns only. Name the relationships to add to the responses, read-only and
+one level deep:
+
+.. code-block:: python
+
+   class Article(BaseModel):
+       __schema_relationships__ = ("comments",)
+
+Rows that the caller may not read are left out.
+
+``DELETE`` on a model with ``soft_delete()`` (such as ``SoftDeleteMixin``) only sets
+``deleted_at``. The list and ``GET`` routes then leave the record out.
+
 Query Filtering
 ---------------
 
@@ -236,12 +262,13 @@ The body is a plain list. The ``X-Pagination`` response header holds the totals,
 
    X-Pagination: {"total": 47, "total_pages": 5, "first_page": 1, "last_page": 5, "page": 2, "previous_page": 1, "next_page": 3}
 
-``page_size=0`` returns every row, and there is no maximum by default. Pass ``max_page_size``
-to set one: a larger ``page_size``, or 0, then gives a 422.
+``max_page_size`` defaults to 100: a larger ``page_size``, or 0 (all rows), gives a 422.
+Pass another value to move the maximum, or ``max_page_size=None`` to remove it, which also
+lets ``page_size=0`` return every row.
 
 .. code-block:: python
 
-   products = CRUDBlueprint("products", __name__, model=Product, schema=Product.Schema, max_page_size=100)
+   products = CRUDBlueprint("products", __name__, model=Product, schema=Product.Schema, max_page_size=500)
 
 Rows are ordered by ``created_at``, then by primary key, so pages never overlap.
 Pass ``order_by`` to change the order; the primary key is still appended as a tiebreaker:

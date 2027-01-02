@@ -388,7 +388,7 @@ class TestUTCDateTime:
         assert repr(cloned) == "DateTime(timezone=True)"
 
     def test_alembic_sees_plain_datetime(self, app: Flask) -> None:
-        """Existing databases need no migration and new migrations need no extra import."""
+        """Without render_item, migrations need no extra import."""
 
         class Removable(SoftDeleteMixin, BaseModel):
             __module__ = __name__
@@ -401,7 +401,8 @@ class TestUTCDateTime:
         for name in columns:
             plain.c[name].type = sa.DateTime(timezone=True)
 
-        for dialect in (postgresql.dialect(), mysql.dialect(), sqlite.dialect()):
+        # MySQL differs on purpose: DATETIME(6).
+        for dialect in (postgresql.dialect(), sqlite.dialect()):
             assert str(CreateTable(table).compile(dialect=dialect)) == str(CreateTable(plain).compile(dialect=dialect))
 
         engine = sa.create_engine("sqlite://")

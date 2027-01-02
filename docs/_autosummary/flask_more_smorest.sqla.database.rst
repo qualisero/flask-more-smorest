@@ -8,8 +8,10 @@
 
    .. autosummary::
    
+      alembic_render_item
       get_request_query_stats
       init_db
+      log_slow_queries
       utcnow
    
    .. rubric:: Classes

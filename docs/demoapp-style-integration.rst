@@ -107,8 +107,6 @@ Complete Example
         - ProfileMixin: first_name, last_name, display_name, avatar_url
         - SoftDeleteMixin: deleted_at, is_deleted, soft_delete(), restore()
         """
-        __tablename__ = "user"
-
         # Custom fields
         profile_pic_id: Mapped[uuid.UUID | None] = mapped_column(
             sa.Uuid(as_uuid=True), nullable=True
@@ -164,11 +162,11 @@ Complete Example
         __tablename__ = "invite"
 
         recipient_user_id: Mapped[uuid.UUID] = mapped_column(
-            sa.Uuid(as_uuid=True), sa.ForeignKey("user.id"), nullable=True
+            sa.Uuid(as_uuid=True), sa.ForeignKey("users.id"), nullable=True
         )
         recipient_email: Mapped[str] = mapped_column(sa.String(1024), nullable=False)
         sender_user_id: Mapped[uuid.UUID] = mapped_column(
-            sa.Uuid(as_uuid=True), sa.ForeignKey("user.id"), nullable=False
+            sa.Uuid(as_uuid=True), sa.ForeignKey("users.id"), nullable=False
         )
         token: Mapped[str | None] = mapped_column(sa.String(1024), nullable=True)
         token_used: Mapped[bool] = mapped_column(sa.Boolean(), nullable=False, default=False)
@@ -586,7 +584,6 @@ Response:
     {
         "status": "healthy",
         "timestamp": "2026-01-26T18:00:00+00:00",
-        "version": "0.9.2",
         "database": "connected"
     }
 
@@ -651,12 +648,12 @@ are available in ``tests/integration/test_user_demoapp_integration.py``:
             admin.roles.append(UserRole(user=admin, role=BaseRoleEnum.ADMIN))
 
         # Regular user: 403 on admin endpoint
-        with as_user(client, str(user.id)):
+        with as_user(client, user):
             resp = client.get("/api/user/")
             assert resp.status_code == 403
 
         # Admin: 200 on admin endpoint
-        with as_admin(client, str(admin.id)):
+        with as_admin(client, admin):
             resp = client.get("/api/user/")
             assert resp.status_code == 200
 
@@ -679,7 +676,7 @@ If you're migrating from an existing user system to FMS:
         # Your existing fields
         existing_field: Mapped[str] = mapped_column(db.String(100))
 
-        # FMS will add: email, password, is_enabled, roles, settings, tokens
+        # FMS will add: email, password_hash, is_enabled, roles, settings, tokens
 
 **Step 2: Register with init_fms**
 

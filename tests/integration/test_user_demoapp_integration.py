@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 import sqlalchemy as sa
-from flask import Flask
+from flask import Flask, abort
 from flask.views import MethodView
 from flask_jwt_extended import create_access_token, decode_token
 from marshmallow import Schema, fields
@@ -261,11 +261,11 @@ def custom_models() -> Iterator[SimpleNamespace]:
         __tablename__ = "invite"
 
         recipient_user_id: Mapped[uuid.UUID] = mapped_column(
-            sa.Uuid(as_uuid=True), sa.ForeignKey("user.id"), nullable=True
+            sa.Uuid(as_uuid=True), sa.ForeignKey("users.id"), nullable=True
         )
         recipient_email: Mapped[str] = mapped_column(sa.String(1024), nullable=False)
         sender_user_id: Mapped[uuid.UUID] = mapped_column(
-            sa.Uuid(as_uuid=True), sa.ForeignKey("user.id"), nullable=False
+            sa.Uuid(as_uuid=True), sa.ForeignKey("users.id"), nullable=False
         )
         token: Mapped[str | None] = mapped_column(sa.String(1024), nullable=True)
         token_used: Mapped[bool] = mapped_column(sa.Boolean(), nullable=False, default=False)
@@ -437,7 +437,10 @@ def test_2_soft_delete_feature(app: Flask, api: Api) -> None:
         current = get_current_user()
         if not current or not current.is_admin:
             raise ForbiddenError("Admin only")
-        user = CustomUser.get_or_404(user_id)
+        with CustomUser.bypass_perms():
+            user = db.session.get(CustomUser, user_id)  # get() hides a marked row
+        if user is None:
+            abort(404)
         user.restore()
         user.save()
         return user
@@ -508,9 +511,7 @@ def test_2_soft_delete_feature(app: Flask, api: Api) -> None:
         f"/api/user/{user_id}",
         headers={"Authorization": f"Bearer {admin_token}"},
     )
-    assert user_after.status_code == 200
-    user_after_data = user_after.get_json()
-    assert user_after_data.get("deleted_at") is not None
+    assert user_after.status_code == 404  # a marked row counts as missing
 
     # Restore the user via API
     restore_resp = client.post(
@@ -1072,7 +1073,7 @@ def test_8_health_endpoint(app: Flask, api: Api) -> None:
     health_data = health_resp.get_json()
     assert health_data["status"] == "healthy"
     assert "timestamp" in health_data
-    assert "version" in health_data
+    assert "version" not in health_data
     assert health_data["database"] == "connected"
 
 

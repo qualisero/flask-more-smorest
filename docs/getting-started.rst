@@ -146,7 +146,7 @@ Get instant authentication with ``UserBlueprint``:
 This automatically provides:
 
 - ``POST /api/users/login/`` - JWT authentication endpoint
-- ``GET /api/users/me/`` - Current user profile endpoint
+- ``GET /api/users/me`` - Current user profile endpoint
 - Full CRUD for user management with role-based permissions
 
 Enable public registration:
@@ -205,7 +205,6 @@ A built-in health check endpoint is available at ``/health`` for load balancers 
    {
      "status": "healthy",
      "timestamp": "2026-01-11T08:30:00+00:00",
-     "version": "0.6.0",
      "database": "connected"
    }
 
