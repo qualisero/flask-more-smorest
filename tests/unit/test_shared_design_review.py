@@ -108,4 +108,5 @@ def test_role_names_default_to_base_role_enum(client: FlaskClient, unit_app: Fla
     resp = client.patch(url, headers=headers, json={"roles": ["EDITOR"]})
     assert resp.status_code == 422
     assert resp.get_json()["errors"]["json"]["roles"] == {"0": ["Must be one of: SUPERADMIN, ADMIN, USER."]}
-    assert client.patch(url, headers=headers, json={"roles": ["user"]}).get_json()["roles"] == ["USER"]
+    assert client.patch(url, headers=headers, json={"roles": ["user"]}).status_code == 422
+    assert client.patch(url, headers=headers, json={"roles": ["USER"]}).get_json()["roles"] == ["USER"]

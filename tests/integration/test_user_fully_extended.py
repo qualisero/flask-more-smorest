@@ -78,6 +78,7 @@ else:
 def app(custom_models: SimpleNamespace) -> Flask:
     app = Flask(__name__)
     app.config["TESTING"] = True
+    app.config["ROLES"] = ["SUPERADMIN", "ADMIN", "USER", "MODERATOR", "GUEST", "MEMBER"]
     app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///:memory:"
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
     app.config["API_TITLE"] = "Extended API"

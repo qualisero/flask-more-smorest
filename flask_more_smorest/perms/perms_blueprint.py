@@ -11,6 +11,8 @@ from flask.views import MethodView
 
 from ..crud import CRUDBlueprint as CRUDBlueprintBase
 from ..crud.crud_blueprint import MethodConfig
+from .models.base_roles import known_roles
+from .user_context import ROLE_ADMIN, ROLE_SUPERADMIN
 
 
 class PermsBlueprintMixin:
@@ -112,15 +114,25 @@ class PermsBlueprintMixin:
     def role_endpoint[F: Callable[..., Any]](self, *roles: str) -> Callable[[F], F]:
         """Decorator to restrict an endpoint to users with one of `roles`; admins always pass.
 
+        Registering the blueprint raises `ValueError` for a name that is not in config `ROLES`.
+
         Example:
             >>> @bp.route('/reports')
             >>> @bp.role_endpoint("MANAGER")
             >>> def reports():
             ...     return []
         """
+        names = tuple(r.upper() for r in roles)
+
+        def check(state: Any) -> None:
+            known = known_roles(state.app.config)
+            if unknown := set(names) - {*known, ROLE_ADMIN, ROLE_SUPERADMIN}:
+                raise ValueError(f"role_endpoint: {', '.join(sorted(unknown))} not in ROLES ({', '.join(known)}).")
+
+        self.record(check)  # pyright: ignore[reportAttributeAccessIssue]
 
         def decorator(func: F) -> F:
-            func._roles = tuple(r.upper() for r in roles)  # pyright: ignore[reportFunctionMemberAccess]
+            func._roles = names  # pyright: ignore[reportFunctionMemberAccess]
             func.__doc__ = f"{func.__doc__ or 'Restricted endpoint'} | 🔑 Roles: {', '.join(roles)}"
             return func
 

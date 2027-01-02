@@ -258,17 +258,25 @@ Generate a secure key:
 Role Names
 ----------
 
-``ROLES`` lists the role names that the user routes accept in ``roles``. Another name gives a 422,
-and the OpenAPI document lists the names. The default is the names of ``BaseRoleEnum``:
+``ROLES`` lists the role names of the application. The default is the names of ``BaseRoleEnum``:
 ``SUPERADMIN``, ``ADMIN`` and ``USER``.
 
 .. code-block:: python
 
    app.config["ROLES"] = ["ADMIN", "EDITOR", "VIEWER"]
 
-Names are compared and stored in upper case. To give ``SUPERADMIN`` through the user routes, keep
-it in the list. Role rows created in code are not checked. The document lists the names only with
-``flask_more_smorest.Api``; with a plain ``flask_smorest.Api`` it lists the default names.
+The names in ``ROLES`` are read in upper case, and role rows store names in upper case.
+
+- The user routes accept only these names in ``roles``, in upper case. Another name gives a 422,
+  and the OpenAPI document lists the names. To give ``ADMIN`` or ``SUPERADMIN`` through the user
+  routes, keep it in the list.
+- A role row refuses another name with ``UnprocessableEntity``, also when code creates it.
+  ``ADMIN`` and ``SUPERADMIN`` are always accepted. Code may pass a name in lower case.
+- Registering a blueprint raises ``ValueError`` when a ``role_endpoint`` name is not in the list.
+  ``ADMIN`` and ``SUPERADMIN`` are always accepted.
+
+The document lists the names only with ``flask_more_smorest.Api``; with a plain
+``flask_smorest.Api`` it lists the default names.
 
 Pagination
 ----------

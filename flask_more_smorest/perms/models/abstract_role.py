@@ -11,12 +11,14 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
-from flask import has_request_context
+from flask import current_app, has_request_context
 from sqlalchemy.ext.declarative import declared_attr
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
+from ...error.exceptions import UnprocessableEntity
 from ..base_perms_model import BasePermsModel
 from ..user_context import ROLE_ADMIN, ROLE_SUPERADMIN
+from .base_roles import known_roles
 
 if TYPE_CHECKING:
     from .abstract_user import AbstractUser
@@ -178,6 +180,17 @@ class AbstractUserRole(BasePermsModel):
             kwargs["_role"] = self._normalise_role(role)
 
         super().__init__(domain_id=domain_id, **kwargs)
+
+    @validates("_role")
+    def _known_role(self, _key: str, value: str) -> str:
+        """Refuse a name that is not in the `ROLES` of the application; outside an app there is no list.
+
+        The two admin roles are always accepted: the permission rules depend on them.
+        """
+        if current_app and value not in (*known_roles(current_app.config), ROLE_ADMIN, ROLE_SUPERADMIN):
+            message = f"{value} is not a role: must be one of {', '.join(known_roles(current_app.config))}."
+            raise UnprocessableEntity(fields={"role": message}, message=message)
+        return value
 
     def _normalise_role(self, role: str | enum.Enum) -> str:
         """Normalize role value for consistent comparisons.

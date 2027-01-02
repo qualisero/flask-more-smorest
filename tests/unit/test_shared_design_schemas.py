@@ -225,9 +225,9 @@ def test_get_body_sent_back_with_nested(client: FlaskClient) -> None:
 
 
 def test_user_read_roles_are_names(client: FlaskClient) -> None:
-    user_id, headers = _as(client.application, "b", "a")
-    assert client.get(f"/api/users/{user_id}", headers=headers).get_json()["roles"] == ["A", "B"]
-    assert client.get("/api/users/me", headers=headers).get_json()["roles"] == ["A", "B"]
+    user_id, headers = _as(client.application, "writer", "editor")
+    assert client.get(f"/api/users/{user_id}", headers=headers).get_json()["roles"] == ["EDITOR", "WRITER"]
+    assert client.get("/api/users/me", headers=headers).get_json()["roles"] == ["EDITOR", "WRITER"]
 
 
 def test_user_create_has_no_old_password() -> None:
@@ -258,7 +258,7 @@ def test_admin_cannot_grant_admin_tier_role(client: FlaskClient, role: str) -> N
 
 def test_unknown_role_name_is_refused_and_the_document_lists_the_names(client: FlaskClient) -> None:
     names = ["SUPERADMIN", "ADMIN", "SUB_ADMIN", "EDITOR", "WRITER"]
-    resp = client.post("/api/users/", json=_new_user("editor", "nope"), headers=_as(client.application, "admin")[1])
+    resp = client.post("/api/users/", json=_new_user("EDITOR", "NOPE"), headers=_as(client.application, "admin")[1])
     assert resp.status_code == 422
     assert resp.get_json()["errors"]["json"]["roles"] == {"1": [f"Must be one of: {', '.join(names)}."]}
     assert _stored(client.application) is None
@@ -270,9 +270,9 @@ def test_unknown_role_name_is_refused_and_the_document_lists_the_names(client: F
 
 def test_admin_gives_plain_role_and_nobody_changes_own(client: FlaskClient) -> None:
     user_id, headers = _as(client.application, "admin")
-    resp = client.post("/api/users/", json=_new_user("editor"), headers=headers)
+    resp = client.post("/api/users/", json=_new_user("EDITOR"), headers=headers)
     assert resp.get_json()["roles"] == ["EDITOR"], resp.get_json()
-    resp = client.patch(f"/api/users/{resp.get_json()['id']}", json={"roles": ["writer"]}, headers=headers)
+    resp = client.patch(f"/api/users/{resp.get_json()['id']}", json={"roles": ["WRITER"]}, headers=headers)
     assert resp.get_json()["roles"] == ["WRITER"], resp.get_json()
     assert client.patch(f"/api/users/{user_id}", json={"roles": []}, headers=headers).status_code == 403
 
