@@ -159,7 +159,7 @@ def test_roles_read_back_can_be_sent_again(client: FlaskClient, unit_app: Flask)
         db.session.add(defaults_module.Domain(name="d", display_name="D"))
         db.session.commit()
     headers = _headers(unit_app, admin)
-    assert client.patch(f"/api/users/{other}", headers=headers, json={"roles": ["a"]}).status_code == 200
+    assert client.patch(f"/api/users/{other}", headers=headers, json={"roles": ["user"]}).status_code == 200
     for user_id in (other, admin):
         roles = client.get(f"/api/users/{user_id}", headers=headers).get_json()["roles"]
         assert client.patch(f"/api/users/{user_id}", headers=headers, json={"roles": roles}).status_code == 200

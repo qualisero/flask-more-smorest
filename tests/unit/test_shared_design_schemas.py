@@ -73,6 +73,7 @@ def _models() -> None:
 
 @pytest.fixture
 def app(unit_app: Flask, monkeypatch: pytest.MonkeyPatch) -> Flask:
+    unit_app.config["ROLES"] = ["superadmin", "admin", "sub_admin", "editor", "writer"]
     api = Api(unit_app)
     for model in (Shelf, Book):
         name = model.__tablename__
@@ -253,6 +254,18 @@ def test_admin_cannot_grant_admin_tier_role(client: FlaskClient, role: str) -> N
     assert client.patch(f"/api/users/{other}", json={"roles": [role]}, headers=headers).status_code == 403
     with client.application.app_context():
         assert db.session.scalar(sa.select(sa.func.count()).select_from(defaults_module.UserRole)) == 1
+
+
+def test_unknown_role_name_is_refused_and_the_document_lists_the_names(client: FlaskClient) -> None:
+    names = ["SUPERADMIN", "ADMIN", "SUB_ADMIN", "EDITOR", "WRITER"]
+    resp = client.post("/api/users/", json=_new_user("editor", "nope"), headers=_as(client.application, "admin")[1])
+    assert resp.status_code == 422
+    assert resp.get_json()["errors"]["json"]["roles"] == {"1": [f"Must be one of: {', '.join(names)}."]}
+    assert _stored(client.application) is None
+    spec = _spec(client)
+    for schema in ("UserCreate", "UserUpdate"):
+        assert spec[schema]["properties"]["roles"]["items"]["enum"] == names
+    assert "enum" not in spec["UserRead"]["properties"]["roles"]["items"]
 
 
 def test_admin_gives_plain_role_and_nobody_changes_own(client: FlaskClient) -> None:

@@ -169,6 +169,9 @@ Roles and accounts
   account through the user methods or routes.
 - ``set_roles()``, and so ``roles`` in a user body, is checked against the create and delete rules
   of each role row. It changes global rows only; dropping a name held in a domain gives a 422.
+- ``roles`` in a user body holds only the names in the config key ``ROLES``; another name gives a
+  422. The default is ``SUPERADMIN``, ``ADMIN`` and ``USER``. Set ``ROLES`` if your project has other
+  role names. Role rows created in code are not checked.
 - Only admins create domains.
 - With the default ``User`` model, an admin can read the account of another admin (it was 403).
 

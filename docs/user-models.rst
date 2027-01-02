@@ -99,6 +99,7 @@ Role Management:
 A user body and the user schema hold ``roles`` as this list of names. Inside a request,
 ``set_roles`` checks the create or delete rule of each role row it adds or removes, and raises
 ``ForbiddenError`` before it changes anything. Nobody changes their own roles through ``update()``.
+The user routes accept only the names in the config key ``ROLES`` (see :doc:`configuration`).
 
 Token Management:
 
@@ -456,6 +457,9 @@ Define custom roles for your application:
    # Check custom role
    if user.has_role(CustomRole.EDITOR):
        print("User is an editor")
+
+   # Let the user routes accept these names in ``roles``
+   app.config["ROLES"] = ["ADMIN", *CustomRole.__members__]
 
 Permission Integration
 ----------------------

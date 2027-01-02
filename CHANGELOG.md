@@ -33,6 +33,9 @@ the full list.
   `user_id` (403); override `_can_create` to allow it.
 - Framework errors (404, 405, ...) and `abort()` answer problem+json, without `code`.
 - `UserCreate` and `UserUpdate` refuse a malformed `email` (422).
+- `UserCreate` and `UserUpdate` refuse a role name that is not in the new config key `ROLES` (422),
+  and the OpenAPI document lists the names. The default is `SUPERADMIN`, `ADMIN` and `USER`: set
+  `ROLES` if your project has other role names.
 - Routes: `POST` answers 201, `max_page_size` is 100, the health body has no `version`, and
   `as_admin` takes no `roles=`.
 - OpenAPI: version 3.1.0, path parameters named `<model>_id`, new security and error entries.

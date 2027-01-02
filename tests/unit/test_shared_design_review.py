@@ -80,7 +80,7 @@ def test_set_roles_with_a_domain_row(client: FlaskClient, unit_app: Flask) -> No
         db.session.add(domain)
         db.session.commit()
         domain_id = domain.id
-        db.session.add(defaults_module.UserRole(user_id=user_id, role="manager", domain_id=domain_id))
+        db.session.add(defaults_module.UserRole(user_id=user_id, role="user", domain_id=domain_id))
         db.session.commit()
 
     def rows() -> list[tuple[str, uuid.UUID | None]]:
@@ -92,12 +92,20 @@ def test_set_roles_with_a_domain_row(client: FlaskClient, unit_app: Flask) -> No
     resp = client.patch(url, headers=headers, json={"roles": ["ADMIN"]})
     assert resp.status_code == 422
     assert "roles" in resp.get_json()["errors"]["json"]
-    assert rows() == [("MANAGER", domain_id)]
+    assert rows() == [("USER", domain_id)]
 
-    assert client.patch(url, headers=headers, json={"roles": ["ADMIN", "MANAGER"]}).status_code == 200
-    assert rows() == [("ADMIN", None), ("MANAGER", domain_id)]
+    assert client.patch(url, headers=headers, json={"roles": ["ADMIN", "USER"]}).status_code == 200
+    assert rows() == [("ADMIN", None), ("USER", domain_id)]
 
     with unit_app.app_context():
-        db.session.get_one(defaults_module.User, user_id).set_roles(["ADMIN", "MANAGER"])
+        db.session.get_one(defaults_module.User, user_id).set_roles(["ADMIN", "USER"])
         db.session.commit()
-    assert rows() == [("ADMIN", None), ("MANAGER", domain_id)]
+    assert rows() == [("ADMIN", None), ("USER", domain_id)]
+
+
+def test_role_names_default_to_base_role_enum(client: FlaskClient, unit_app: Flask) -> None:
+    url, headers = f"/api/users/{_user(unit_app)}", _headers(unit_app, _user(unit_app, "admin"))
+    resp = client.patch(url, headers=headers, json={"roles": ["EDITOR"]})
+    assert resp.status_code == 422
+    assert resp.get_json()["errors"]["json"]["roles"] == {"0": ["Must be one of: SUPERADMIN, ADMIN, USER."]}
+    assert client.patch(url, headers=headers, json={"roles": ["user"]}).get_json()["roles"] == ["USER"]

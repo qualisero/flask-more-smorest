@@ -255,6 +255,21 @@ Generate a secure key:
 
    python -c "import secrets; print(secrets.token_urlsafe(32))"
 
+Role Names
+----------
+
+``ROLES`` lists the role names that the user routes accept in ``roles``. Another name gives a 422,
+and the OpenAPI document lists the names. The default is the names of ``BaseRoleEnum``:
+``SUPERADMIN``, ``ADMIN`` and ``USER``.
+
+.. code-block:: python
+
+   app.config["ROLES"] = ["ADMIN", "EDITOR", "VIEWER"]
+
+Names are compared and stored in upper case. To give ``SUPERADMIN`` through the user routes, keep
+it in the list. Role rows created in code are not checked. The document lists the names only with
+``flask_more_smorest.Api``; with a plain ``flask_smorest.Api`` it lists the default names.
+
 Pagination
 ----------
 

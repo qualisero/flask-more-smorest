@@ -2,11 +2,13 @@
 
 from typing import TYPE_CHECKING, Any
 
-from marshmallow import EXCLUDE, Schema, fields, pre_load, validate
+from flask import current_app
+from marshmallow import EXCLUDE, Schema, ValidationError, fields, pre_load, validate
 
 from ..sqla.base_model import BaseSchema
 from ..sqla.schema import SafeStr
 from ..utils import validate_password_length
+from .models.base_roles import BaseRoleEnum
 from .user_registry import get_user_model
 
 if TYPE_CHECKING:
@@ -20,11 +22,27 @@ else:
     StrList = fields.List  # not subscriptable on marshmallow 3
 
 
+class KnownRole(validate.Validator):
+    """Refuse a role name that is not in the `ROLES` of the application."""
+
+    @property
+    def choices(self) -> tuple[str, ...]:
+        """The names in config `ROLES`, by default those of `BaseRoleEnum`; the document lists them."""
+        # No app: a plain `flask_smorest.Api` builds the document outside an app context.
+        config = current_app.config if current_app else {}
+        return tuple(str(name).upper() for name in config.get("ROLES", BaseRoleEnum.__members__))
+
+    def __call__(self, value: str) -> str:
+        if value.upper() not in self.choices:
+            raise ValidationError(f"Must be one of: {', '.join(self.choices)}.")
+        return value
+
+
 class RoleNames(StrList):
-    """Roles as names: dumped from the user's `role_names`, loaded as a list of strings."""
+    """Roles as names: dumped from the user's `role_names`, loaded as a list of known names."""
 
     def __init__(self, **kwargs: Any) -> None:
-        super().__init__(SafeStr(), **kwargs)
+        super().__init__(SafeStr(validate=KnownRole()), **kwargs)
 
     def get_value(self, obj: Any, attr: str, *args: Any, **kwargs: Any) -> Any:
         return super().get_value(obj, "role_names", *args, **kwargs)

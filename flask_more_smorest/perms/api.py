@@ -177,6 +177,11 @@ class Api(ApiOrig):
 
     ERROR_SCHEMA = ProblemSchema
 
+    def register_blueprint(self, blp: Any, *, parameters: Any = None, **options: Any) -> None:
+        assert self._app is not None
+        with self._app.app_context():  # the document reads the config, such as `ROLES`
+            super().register_blueprint(blp, parameters=parameters, **options)
+
     def _init_spec(self, **kwargs: Any) -> None:
         """Add the FMS plugin, security scheme and pagination header to the OpenAPI spec."""
         kwargs.setdefault("openapi_version", "3.1.0")

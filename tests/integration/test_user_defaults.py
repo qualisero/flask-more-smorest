@@ -752,8 +752,8 @@ def test_users_cannot_take_over_related_rows(user_client: FlaskClient, field: st
     row = getattr(admin, field)[0]
 
     resp = user_client.patch(f"/api/users/{user.id}", headers=_login(user_client, user), json={field: [str(row.id)]})
-    # `roles` is a list of names and nobody changes their own; the others are not write fields
-    assert resp.status_code == (403 if field == "roles" else 422)
+    # `roles` is a list of known names; the others are not write fields
+    assert resp.status_code == 422
     db.session.refresh(row)
     assert row.user_id == admin.id
 

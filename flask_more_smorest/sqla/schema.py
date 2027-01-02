@@ -271,6 +271,8 @@ def _drop_doc_default(field_obj: Any) -> None:
 def _require(schema: Schema, field_name: str, field_obj: Any) -> None:
     field_obj.required = True
     field_obj.validators = []  # a Read schema never loads: keep input limits out of the document
+    if isinstance(field_obj, fields.List):
+        field_obj.inner.validators = []
     _drop_doc_default(field_obj)
     _mark_decimal(field_obj, "read")
 
