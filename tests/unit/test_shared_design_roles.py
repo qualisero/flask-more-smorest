@@ -9,7 +9,7 @@ from flask_jwt_extended import create_access_token
 from flask_smorest import Blueprint as SmorestBlueprint
 
 from flask_more_smorest import ROLE_ADMIN, Api, UserBlueprint, db, get_current_user
-from flask_more_smorest.error.exceptions import ForbiddenError
+from flask_more_smorest.error.exceptions import ForbiddenError, UnprocessableEntity
 from flask_more_smorest.perms.models import defaults as defaults_module
 from flask_more_smorest.perms.perms_blueprint import PermsBlueprintMixin
 
@@ -20,6 +20,7 @@ class _Blueprint(SmorestBlueprint, PermsBlueprintMixin):
 
 @pytest.fixture
 def client(unit_app: Flask) -> FlaskClient:
+    unit_app.config["ROLES"] = ["admin", "user", "manager", "auditor", "other", "zeta", "alpha", "a", "b", "c"]
     bp = _Blueprint("reports", __name__)
 
     @bp.route("/reports")
@@ -113,6 +114,22 @@ def test_admin_passes_role_endpoint(client: FlaskClient, unit_app: Flask) -> Non
     assert client.get("/reports", headers=headers).status_code == 200
 
 
+def test_role_endpoint_name_must_be_in_roles(unit_app: Flask) -> None:
+    unit_app.config["ROLES"] = ["manager"]
+    bp = _Blueprint("typo", __name__)
+    bp.role_endpoint("managr", ROLE_ADMIN)  # the admin roles are always accepted
+    with pytest.raises(ValueError, match="role_endpoint: MANAGR not in ROLES"):
+        Api(unit_app).register_blueprint(bp)
+
+
+def test_role_row_name_must_be_in_roles(unit_app: Flask) -> None:
+    unit_app.config["ROLES"] = ["manager"]
+    with unit_app.app_context():
+        assert defaults_module.UserRole(role="admin").role == "ADMIN"  # the admin roles are always accepted
+        with pytest.raises(UnprocessableEntity, match="NOPE is not a role"):
+            defaults_module.UserRole(role="nope")
+
+
 def test_admin_cannot_change_own_roles(client: FlaskClient, unit_app: Flask) -> None:
     user_id = _user(unit_app, "admin")
     with unit_app.test_request_context(headers=_headers(unit_app, user_id)):
@@ -159,7 +176,7 @@ def test_roles_read_back_can_be_sent_again(client: FlaskClient, unit_app: Flask)
         db.session.add(defaults_module.Domain(name="d", display_name="D"))
         db.session.commit()
     headers = _headers(unit_app, admin)
-    assert client.patch(f"/api/users/{other}", headers=headers, json={"roles": ["user"]}).status_code == 200
+    assert client.patch(f"/api/users/{other}", headers=headers, json={"roles": ["USER"]}).status_code == 200
     for user_id in (other, admin):
         roles = client.get(f"/api/users/{user_id}", headers=headers).get_json()["roles"]
         assert client.patch(f"/api/users/{user_id}", headers=headers, json={"roles": roles}).status_code == 200

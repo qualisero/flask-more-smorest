@@ -117,6 +117,7 @@ Role-Restricted Endpoints
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``role_endpoint`` on a blueprint restricts a route to users with one of the roles. Admins always pass.
+Registering the blueprint raises ``ValueError`` for a name that is not in the config key ``ROLES``.
 
 .. code-block:: python
 

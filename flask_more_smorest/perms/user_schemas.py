@@ -8,7 +8,7 @@ from marshmallow import EXCLUDE, Schema, ValidationError, fields, pre_load, vali
 from ..sqla.base_model import BaseSchema
 from ..sqla.schema import SafeStr
 from ..utils import validate_password_length
-from .models.base_roles import BaseRoleEnum
+from .models.base_roles import known_roles
 from .user_registry import get_user_model
 
 if TYPE_CHECKING:
@@ -29,11 +29,10 @@ class KnownRole(validate.Validator):
     def choices(self) -> tuple[str, ...]:
         """The names in config `ROLES`, by default those of `BaseRoleEnum`; the document lists them."""
         # No app: a plain `flask_smorest.Api` builds the document outside an app context.
-        config = current_app.config if current_app else {}
-        return tuple(str(name).upper() for name in config.get("ROLES", BaseRoleEnum.__members__))
+        return known_roles(current_app.config if current_app else {})
 
     def __call__(self, value: str) -> str:
-        if value.upper() not in self.choices:
+        if value not in self.choices:
             raise ValidationError(f"Must be one of: {', '.join(self.choices)}.")
         return value
 
