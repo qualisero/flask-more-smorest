@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import sqlalchemy as sa
 from flask import request
-from marshmallow import EXCLUDE, Schema, ValidationError, fields, missing, pre_load
+from marshmallow import EXCLUDE, Schema, ValidationError, fields, missing, pre_load, validate
 from marshmallow_sqlalchemy import ModelConverter, SQLAlchemyAutoSchema, SQLAlchemyAutoSchemaOpts
 
 if TYPE_CHECKING:
@@ -43,6 +43,13 @@ class SchemaExcludeConverter(ModelConverter):
             kwargs.setdefault("load_only", True)
             kwargs.setdefault("dump_only", True)
         return super().property2field(prop, **kwargs)
+
+    def _add_column_kwargs(self, kwargs: dict[str, Any], column: Any) -> None:
+        super()._add_column_kwargs(kwargs, column)
+        if getattr(column.type, "enum_class", None) is not None:
+            # marshmallow-sqlalchemy before 1.6 (the last for marshmallow 3) limits the length of an
+            # enum value, and loading one then raises TypeError.
+            kwargs["validate"] = [v for v in kwargs.get("validate", []) if not isinstance(v, validate.Length)]
 
 
 class BaseSchemaOpts(SQLAlchemyAutoSchemaOpts):

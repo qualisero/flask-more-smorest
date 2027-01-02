@@ -13,11 +13,14 @@ if TYPE_CHECKING:
 
     class BaseUserSchema(BaseSchema):
         pass
+
+    StrList = fields.List[str]
 else:
     BaseUserSchema = get_user_model().Schema
+    StrList = fields.List  # not subscriptable on marshmallow 3
 
 
-class RoleNames(fields.List[str]):
+class RoleNames(StrList):
     """Roles as names: dumped from the user's `role_names`, loaded as a list of strings."""
 
     def __init__(self, **kwargs: Any) -> None:
@@ -47,7 +50,7 @@ class UserSchema(BaseUserSchema):
     is_admin = fields.Bool(dump_only=True)
     is_superadmin = fields.Bool(dump_only=True)
 
-    def on_bind_field(self, field_name: str, field_obj: fields.Field[Any]) -> None:
+    def on_bind_field(self, field_name: str, field_obj: "fields.Field[Any]") -> None:
         super().on_bind_field(field_name, field_obj)
         if field_name == "email" and self.check_email_pattern:
             field_obj.validators = [*field_obj.validators, *_EMAIL_CHECKS]

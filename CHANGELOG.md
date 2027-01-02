@@ -51,6 +51,10 @@ the full list.
 - The `roles=` argument of `as_admin`.
 - The `code`/`status` body of validation errors, and the reason in 403 responses.
 
+### Fixed
+
+- With marshmallow 3, a generated schema loads the value of an enum column. It raised `TypeError`.
+
 ## [0.20.4] - 2026-12-31
 
 ### Security
